@@ -160,8 +160,12 @@ in gateway mode.
 _Avoid_: calling the TUI a channel — `channel="tui"` on a message is a routing tag, not a Channel
 
 **TUI**:
-The terminal front-end (`ui-tui/`) and the only interactive local front-end; talks to
+The terminal front-end (`ui-tui/`); talks to
 the Runtime solely via TUI-RPC. Not a Channel.
+
+**Web**:
+The local browser front-end (`ui-web/`); talks to the Runtime solely via TUI-RPC through
+server-side Next.js routes. Uses `channel="web"` as its Routing Tag. Not a Channel.
 
 **CLI**:
 The one-shot command-line entry point (`raven <command>`) for operations and
@@ -169,7 +173,7 @@ configuration. Not a conversation front-end.
 _Avoid_: using "CLI" for the interactive REPL (retiring)
 
 **Routing Tag**:
-The `channel` field on a `TurnRequest`; names the recipient — a Channel, or the TUI.
+The `channel` field on a `TurnRequest`; names the recipient — a Channel, the TUI, or Web.
 
 ### Token Efficiency
 
@@ -210,17 +214,18 @@ _Avoid_: conflating provider (vendor) with model (a model name a provider serves
 ### TUI-RPC
 
 **TUI-RPC**:
-The single transport between Runtime and TUI (stdio pipe / Unix socket), carrying two
-message kinds: Request/Response (TUI → Runtime method calls) and Notification
-(Runtime → TUI one-way events).
-_Avoid_: calling a Notification "the bus" or "broadcast" — Spine events never cross into the TUI directly
+The single transport between Runtime and local front-ends (authenticated loopback TCP),
+carrying two message kinds: Request/Response (front-end → Runtime method calls) and
+Notification (Runtime → front-end one-way events). The historical name stays canonical
+even though Web also uses the protocol.
+_Avoid_: calling a Notification "the bus" or "broadcast" — Spine events never cross into a front-end directly
 
 **Turn Event**:
-A typed payload streamed to the TUI over Notifications while a turn runs
+A typed payload streamed to a subscribed local front-end over Notifications while a turn runs
 (e.g. `cron.delivered`, `confirm.request`).
 
 **Subscription**:
-A TUI client's registration to receive turn events for a session.
+A local front-end client's registration to receive turn events for a Session.
 
 **Confirm Round-Trip**:
 The interaction pattern for destructive operations: one `confirm.request` Notification

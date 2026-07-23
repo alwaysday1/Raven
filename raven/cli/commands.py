@@ -10,6 +10,7 @@ group. The actual implementations live in per-feature modules:
     - ``onboard``  → ``raven/cli/onboard_commands.py``
     - ``status``   → ``raven/cli/status_commands.py``
     - ``upgrade``  → ``raven/cli/upgrade_commands.py``
+    - ``web``      → ``raven/cli/web_commands.py``
 
 - Subcommand groups (each exposes a typer ``*_app`` instance):
     - ``channels`` → ``raven/cli/channel_commands.py``
@@ -101,6 +102,7 @@ from raven.cli import (
     status_commands,
     tracing_commands,
     upgrade_commands,
+    web_commands,
 )
 
 onboard_commands.register(app)
@@ -111,6 +113,7 @@ doctor_commands.register(app)
 plugin_commands.register(app)
 tracing_commands.register(app)
 upgrade_commands.register(app)
+web_commands.register(app)
 
 
 # ============================================================================

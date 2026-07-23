@@ -9,10 +9,12 @@
 
 - [Raven Runtime](./CONTEXT.md) — the Python agent runtime: channels, spine, agent loop, engines, providers
 - [TUI](./ui-tui/CONTEXT.md) — the terminal frontend (`ui-tui/`, React/Ink); talks to the Runtime only via TUI-RPC
+- [Web](./ui-web/CONTEXT.md) — the local browser frontend (`ui-web/`, Next.js); talks to the Runtime only via TUI-RPC
 
 ## Relationships
 
 - **TUI ↔ Runtime**: communicate exclusively over the TUI-RPC protocol (`raven/tui_rpc/`); the TUI never imports Runtime internals
+- **Web ↔ Runtime**: communicate exclusively over the TUI-RPC protocol (`raven/tui_rpc/`); Next.js API routes proxy browser requests and events
 - **bridge/ (WhatsApp TS)**: part of the Runtime context's channel boundary, not a separate context
 
 ## Terms under review

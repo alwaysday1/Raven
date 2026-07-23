@@ -1,4 +1,4 @@
-.PHONY: help install install-deps lint lint-python lint-tui lint-bridge test test-python test-tui build build-tui build-bridge check-commits check-pr-title check-large-files ci clean
+.PHONY: help install install-deps lint lint-python lint-tui lint-web lint-bridge test test-python test-tui build build-tui build-web build-bridge check-commits check-pr-title check-large-files ci clean
 
 PYTHON ?= python3
 PYTHON_LINT_TARGETS ?= scripts/check_commit_file.py scripts/check_commit_messages.py scripts/check_pr_title.py scripts/check_large_files.py scripts/commit_lint.py tests/test_commit_lint.py tests/test_large_file_check.py
@@ -27,9 +27,10 @@ install: install-deps
 	uv run pre-commit install --hook-type commit-msg
 	npm ci
 	npm ci --prefix ui-tui
+	npm ci --prefix ui-web
 	npm ci --prefix bridge
 
-lint: lint-python lint-tui lint-bridge
+lint: lint-python lint-tui lint-web lint-bridge
 
 lint-python:
 	uv run --extra dev ruff check $(PYTHON_LINT_TARGETS)
@@ -39,6 +40,10 @@ lint-tui:
 	npm run lint --prefix ui-tui
 	npm run lint:rpc --prefix ui-tui
 	npm run type-check --prefix ui-tui
+
+lint-web:
+	npm run lint --prefix ui-web
+	npm run type-check --prefix ui-web
 
 lint-bridge:
 	npm run build --prefix bridge
@@ -51,10 +56,13 @@ test-python:
 test-tui:
 	npm test --prefix ui-tui
 
-build: build-tui build-bridge
+build: build-tui build-web build-bridge
 
 build-tui:
 	npm run build --prefix ui-tui
+
+build-web:
+	npm run build --prefix ui-web
 
 build-bridge:
 	npm run build --prefix bridge
@@ -74,5 +82,6 @@ ci: lint test build
 clean:
 	rm -rf .pytest_cache .ruff_cache .uv-cache .mypy_cache htmlcov dist build
 	rm -rf ui-tui/dist ui-tui/coverage ui-tui/.vitest-cache ui-tui/packages/hermes-ink/dist
+	rm -rf ui-web/.next
 	rm -rf bridge/dist
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +

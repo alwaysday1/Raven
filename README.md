@@ -98,6 +98,14 @@ raven onboard
 raven
 ```
 
+For the local browser interface in a source checkout, install its Node dependencies once
+and launch it from the workspace you want Raven to inspect:
+
+```bash
+npm ci --prefix ui-web
+raven web
+```
+
 Raven supports OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, GitHub Copilot,
 OpenAI Codex OAuth, and custom OpenAI-compatible endpoints.
 
@@ -127,6 +135,7 @@ Raven again.
 ## What You Can Do in 2 Minutes
 
 - Start the Raven harness in a terminal-native TUI with `raven` or `raven tui`.
+- Open the local browser workspace with `raven web`.
 - Run a one-shot shell task with `raven agent -m "..."`.
 - Configure providers, sandboxing, channels, and memory with `raven onboard`.
 - Enable the MiroThinker deep_research tool with `raven deep-research enable`.
@@ -306,6 +315,8 @@ official endorsement unless explicitly approved by EverMind.
 | --- | --- |
 | Start the native TUI | `raven` or `raven tui` |
 | Check the TUI runtime | `raven tui --check` |
+| Start the local Web UI | `raven web` |
+| Check the Web UI runtime | `raven web --check` |
 | Configure Raven | `raven onboard` |
 | Run a one-shot shell task | `raven agent -m "..."` |
 | Review providers | `raven provider list` |
@@ -393,6 +404,7 @@ raven/
 └── config/             # Config schema and update helpers
 
 ui-tui/                 # React/Ink native terminal UI
+ui-web/                 # Next.js local browser UI
 bridge/                 # WhatsApp TypeScript bridge
 benchmarks/             # Benchmark adapters, including AppWorld evolver wiring
 ```
@@ -426,6 +438,7 @@ core product surfaces are already in the repository.
 | Layer | Status |
 | --- | --- |
 | Native TUI + CLI | Functional |
+| Local Web UI | Functional MVP |
 | Spine runtime | Functional |
 | Base agent loop, tools, providers | Functional |
 | Context engine | Implemented, still evolving |

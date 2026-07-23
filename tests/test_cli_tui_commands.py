@@ -310,10 +310,11 @@ def rpc_server_deps(monkeypatch: pytest.MonkeyPatch):
     async def _fake_turn_teardown():
         pass
 
-    monkeypatch.setattr(
-        "raven.tui_rpc.spine.build_tui",
-        lambda *a, **kw: (fake_turn_scheduler, fake_turn_hub, fake_turn_ids, _fake_turn_teardown),
-    )
+    def _fake_build_tui(*args, **kwargs):
+        ctx["build_tui_kwargs"] = kwargs
+        return fake_turn_scheduler, fake_turn_hub, fake_turn_ids, _fake_turn_teardown
+
+    monkeypatch.setattr("raven.tui_rpc.spine.build_tui", _fake_build_tui)
 
     monkeypatch.setattr("raven.cli._cron_handler.make_on_cron_job", MagicMock())
     monkeypatch.setattr("raven.tui_rpc.methods.turn.clear_active", MagicMock())
@@ -366,6 +367,22 @@ async def test_rpc_runner_starts_backend_after_handshake(rpc_server_deps, monkey
     await _run_until_done_with_handshake(monkeypatch, rpc_server_deps)
 
     assert rpc_server_deps["start_calls"] == ["start"], "backend.start() must be called exactly once"
+
+
+async def test_rpc_runner_uses_requested_frontend_routing_tag(rpc_server_deps) -> None:
+    from raven.cli.tui_commands import _run_rpc_server_until_done
+
+    proc_done = asyncio.Event()
+    proc_done.set()
+    await _run_rpc_server_until_done(
+        MagicMock(),
+        "test-token",
+        0.01,
+        proc_done,
+        surface_channel="web",
+    )
+
+    assert rpc_server_deps["build_tui_kwargs"]["channel"] == "web"
 
 
 async def test_rpc_runner_calls_backend_stop_on_exit(rpc_server_deps, monkeypatch) -> None:

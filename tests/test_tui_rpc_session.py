@@ -117,9 +117,15 @@ async def test_session_handlers_dispatch_via_dispatcher(method: str, expected_ke
 
 
 async def test_session_create_ignores_extra_params() -> None:
-    """Extra params are accepted without error; channel override is not honoured."""
+    """Extra params are accepted while unsupported channel overrides are ignored."""
     result = await session_create({"unused": "ignored", "channel": "telegram", "cols": 120})
     assert _SESSION_ID_RE.match(result["session_id"]), result["session_id"]
+    _assert_session_info(result["info"])
+
+
+async def test_session_create_accepts_web_frontend_channel() -> None:
+    result = await session_create({"channel": "web"})
+    assert result["session_id"].startswith("web:")
     _assert_session_info(result["info"])
 
 
@@ -528,6 +534,24 @@ async def test_session_list_only_tui_channel(tmp_path: Path, monkeypatch: pytest
     ids = [item["id"] for item in result["sessions"]]
     assert all(i.startswith("tui:") for i in ids)
     assert "cli:20260610_100000_cli01" not in ids
+
+
+async def test_session_list_filters_web_frontend_channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = load_config()
+    cfg.agents.defaults.workspace = str(tmp_path)
+    monkeypatch.setattr(session_module, "load_config", lambda: cfg)
+
+    mgr = SessionManager(tmp_path)
+    for key in ("tui:20260610_100000_tui01", "web:20260610_110000_web01"):
+        session = mgr.get_or_create(key)
+        session.add_message("user", key)
+        mgr.save(session)
+    monkeypatch.setattr(session_module, "_get_or_build_manager", lambda cfg: mgr)
+
+    result = await session_list({"channel": "web"})
+
+    assert [item["id"] for item in result["sessions"]] == ["web:20260610_110000_web01"]
+    assert result["sessions"][0]["source"] == "web"
 
 
 async def test_session_list_honors_limit_after_sort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,13 +1,13 @@
 """session.* RPC handlers (lifecycle + management).
 
-``session.create`` mints a fresh ``tui:<chat_id>`` key on every call (lazy —
+``session.create`` mints a fresh ``<channel>:<chat_id>`` key on every call (lazy —
 no file is written until the session's first save). ``session.resume`` loads
 the stored transcript from disk for a known ``session_id`` and falls back to a
 fresh-minted key with empty messages for an unknown or absent id.
 ``session.close`` flushes any unpersisted messages of the named session.
-``session.list`` returns tui-channel sessions sorted by updated_at desc.
+``session.list`` returns sessions for the requested local frontend channel.
 ``session.delete`` removes a session file and invalidates the cache.
-``session.most_recent`` wraps find_most_recent_chat_id("tui").
+``session.most_recent`` queries the requested local frontend channel.
 ``session.title`` sets or gets the title field in session metadata (lazy —
 title persists on the next save that writes metadata).
 
@@ -52,6 +52,11 @@ AgentLoopFactory = Callable[[], "AgentLoop | None"]
 # walks site-packages dist-info on every call. system._raven_version()
 # already guards PackageNotFoundError for source-checkout environments.
 _RAVEN_VERSION = _raven_version()
+
+
+def _frontend_channel(params: dict[str, Any]) -> str:
+    channel = params.get("channel")
+    return channel if channel in {"tui", "web"} else "tui"
 
 
 def _safe_invoke_factory(
@@ -215,12 +220,12 @@ async def session_create(
     and degrades to ``agent_loop=None`` fallback bundle. Production wires
     ``agent_loop_factory`` via :func:`register_session_methods`.
 
-    A fresh ``tui:<chat_id>`` key is minted on every call (lazy — no file
+    A fresh ``<channel>:<chat_id>`` key is minted on every call (lazy — no file
     written until the session's first save). An optional ``title`` param
     is accepted and ignored here; clients set titles via ``session.title``.
     """
     agent_loop = _safe_invoke_factory(agent_loop_factory)
-    session_id = f"tui:{new_chat_id()}"
+    session_id = f"{_frontend_channel(params)}:{new_chat_id()}"
     return {
         "session_id": session_id,
         "info": _default_session_info(agent_loop, load_config()),
@@ -287,13 +292,13 @@ async def session_resume(
             )
 
     return {
-        "session_id": f"tui:{new_chat_id()}",
+        "session_id": f"{_frontend_channel(params)}:{new_chat_id()}",
         "info": info,
         "messages": [],
     }
 
 
-def _session_to_list_item(info: dict[str, Any]) -> dict[str, Any]:
+def _session_to_list_item(info: dict[str, Any], *, channel: str = "tui") -> dict[str, Any]:
     """Convert a list_sessions entry to the SessionListItem wire shape.
 
     The TS SessionListItem (gatewayTypes.ts:130) requires:
@@ -316,7 +321,7 @@ def _session_to_list_item(info: dict[str, Any]) -> dict[str, Any]:
         "id": key,
         "message_count": info.get("message_count", 0),
         "preview": "",
-        "source": "tui",
+        "source": channel,
         "started_at": started_at,
         "title": title,
     }
@@ -327,9 +332,9 @@ async def session_list(
     *,
     agent_loop_factory: "AgentLoopFactory | None" = None,
 ) -> dict:
-    """``session.list`` — list tui-channel sessions sorted by updated_at desc.
+    """``session.list`` — list one frontend channel sorted by updated_at desc.
 
-    Filters to channel="tui" (this RPC scopes to the TUI surface). An optional
+    Defaults to channel="tui" for existing clients. An optional
     positive integer ``limit`` slices after the sort (newest sessions win);
     zero, negative, or non-integer limits are ignored.
     Returns the SessionListResponse shape: {sessions: SessionListItem[]}.
@@ -337,11 +342,12 @@ async def session_list(
     agent_loop = _safe_invoke_factory(agent_loop_factory)
     config = load_config()
     mgr = _manager_for(agent_loop, config)
-    entries = mgr.list_sessions(channel="tui")
+    channel = _frontend_channel(params)
+    entries = mgr.list_sessions(channel=channel)
     limit = params.get("limit")
     if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
         entries = entries[:limit]
-    return {"sessions": [_session_to_list_item(e) for e in entries]}
+    return {"sessions": [_session_to_list_item(e, channel=channel) for e in entries]}
 
 
 async def session_delete(
@@ -370,7 +376,7 @@ async def session_most_recent(
     *,
     agent_loop_factory: "AgentLoopFactory | None" = None,
 ) -> dict:
-    """``session.most_recent`` — return the most-recently-updated tui session key.
+    """``session.most_recent`` — return the most-recently-updated frontend session key.
 
     Returns the SessionMostRecentResponse shape: {session_id?: string | null, ...}.
     The TS caller (createGatewayEventHandler.ts:242) reads r?.session_id; null
@@ -379,8 +385,9 @@ async def session_most_recent(
     agent_loop = _safe_invoke_factory(agent_loop_factory)
     config = load_config()
     mgr = _manager_for(agent_loop, config)
-    chat_id = mgr.find_most_recent_chat_id("tui")
-    session_id = f"tui:{chat_id}" if chat_id else None
+    channel = _frontend_channel(params)
+    chat_id = mgr.find_most_recent_chat_id(channel)
+    session_id = f"{channel}:{chat_id}" if chat_id else None
     return {"session_id": session_id}
 
 

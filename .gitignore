@@ -4,6 +4,9 @@
 node_modules/
 bridge/node_modules
 ui-tui/node_modules
+ui-web/node_modules
+ui-web/.next
+ui-web/*.tsbuildinfo
 bridge/dist/
 # Generated architecture/diagram SVGs at repo root (not source)
 /*.svg

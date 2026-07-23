@@ -66,6 +66,8 @@ jobs:
           whl = sorted(glob.glob("dist/*.whl"))[-1]
           names = zipfile.ZipFile(whl).namelist()
           assert "raven/ui-tui/dist/entry.js" in names, "entry.js missing from wheel"
+          assert "raven/ui-web/package.json" in names, "Raven Web source missing from wheel"
+          assert "raven/ui-web/package-lock.json" in names, "Raven Web lockfile missing from wheel"
           assert not any("node_modules" in n for n in names), "node_modules leaked into wheel"
           # The only ui-tui/ entry must be the bundle — no TS source, no stray files.
           ui = [n for n in names if "ui-tui/" in n]

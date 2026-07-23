@@ -479,6 +479,8 @@ async def _run_rpc_server_until_done(
     auth_token: str,
     handshake_deadline_s: float,
     proc_done: asyncio.Event,
+    *,
+    surface_channel: str = "tui",
 ) -> bool:
     """Run RpcServer until the child exits or we abort on handshake timeout.
 
@@ -580,6 +582,7 @@ async def _run_rpc_server_until_done(
         turn_scheduler, turn_hub, turn_ids, turn_teardown = build_tui(
             agent_loop,
             emitter,
+            channel=surface_channel,
             on_turn_end=turn_module.clear_active,
             readback_texts=cron_readback,
         )
@@ -594,8 +597,8 @@ async def _run_rpc_server_until_done(
                 turn_hub,
                 submit=turn_scheduler.submit,
                 readback_texts=cron_readback,
-                channel_manager=SimpleNamespace(enabled_channels=["tui"]),
-                default_channel="tui",
+                channel_manager=SimpleNamespace(enabled_channels=[surface_channel]),
+                default_channel=surface_channel,
             )
             agent_loop.cron_service.on_job = _build_cron_callback_spine(base_on_cron, emitter)
             await agent_loop.cron_service.start()
@@ -698,6 +701,8 @@ def _spawn_with_rpc_socket(
     node_path: str,
     args: list[str],
     cwd: Path,
+    *,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[subprocess.Popen[bytes], socket.socket, str]:
     """Spawn `[node_path, *args]` with a per-session TCP-loopback socket.
 
@@ -730,6 +735,8 @@ def _spawn_with_rpc_socket(
     env = os.environ.copy()
     env[_RPC_SOCKET_ENV] = f"{host}:{port}"
     env[_RPC_TOKEN_ENV] = token
+    if extra_env:
+        env.update(extra_env)
 
     proc = subprocess.Popen(
         [node_path, *args],
@@ -766,6 +773,10 @@ def run_subprocess_with_rpc(
     args: list[str],
     cwd: Path,
     forward_signals: bool = True,
+    *,
+    surface_channel: str = "tui",
+    handshake_timeout_s: float | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> int:
     """Spawn Node child with a per-session TCP-loopback socket; run RpcServer; enforce handshake.
 
@@ -782,7 +793,13 @@ def run_subprocess_with_rpc(
     the handshake times out (either because the child never connected, or
     because it connected but never sent the token + ``system.hello``).
     """
-    proc, server_sock, auth_token = _spawn_with_rpc_socket(node_path, args, cwd)
+    timeout_s = handshake_timeout_s if handshake_timeout_s is not None else _RPC_HANDSHAKE_TIMEOUT_S
+    proc, server_sock, auth_token = _spawn_with_rpc_socket(
+        node_path,
+        args,
+        cwd,
+        extra_env=extra_env,
+    )
 
     if forward_signals:
 
@@ -821,12 +838,12 @@ def run_subprocess_with_rpc(
         # Wait for child to connect within the handshake deadline. We race
         # `accept` against `proc.wait()` so an early-exiting child returns
         # immediately instead of stalling for the full 5 s.
-        accept_task = asyncio.create_task(_accept_with_timeout(server_sock, _RPC_HANDSHAKE_TIMEOUT_S))
+        accept_task = asyncio.create_task(_accept_with_timeout(server_sock, timeout_s))
         proc_done_task = asyncio.create_task(proc_done.wait())
         done, pending = await asyncio.wait(
             {accept_task, proc_done_task},
             return_when=asyncio.FIRST_COMPLETED,
-            timeout=_RPC_HANDSHAKE_TIMEOUT_S,
+            timeout=timeout_s,
         )
         for t in pending:
             t.cancel()
@@ -848,7 +865,13 @@ def run_subprocess_with_rpc(
         # ownership of this one socket and closes it on teardown, so the outer
         # cleanup must not double-close it.
         _flags["handed_off"] = True
-        return await _run_rpc_server_until_done(conn, auth_token, _RPC_HANDSHAKE_TIMEOUT_S, proc_done)
+        return await _run_rpc_server_until_done(
+            conn,
+            auth_token,
+            timeout_s,
+            proc_done,
+            surface_channel=surface_channel,
+        )
 
     waiter = threading.Thread(target=_waiter, daemon=True)
     waiter.start()
@@ -873,7 +896,7 @@ def run_subprocess_with_rpc(
 
     if not handshake_ok:
         print(
-            f"✗ RPC handshake timeout ({_RPC_HANDSHAKE_TIMEOUT_S:.0f}s); is the Node side using the new IPC bridge?",
+            f"✗ RPC handshake timeout ({timeout_s:.0f}s); is the Node side using the new IPC bridge?",
             file=sys.stderr,
         )
         try:

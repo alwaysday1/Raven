@@ -1,4 +1,4 @@
-"""Custom Hatchling build hook: conditionally package the prebuilt TUI bundle.
+"""Custom Hatchling build hook for the local front-end assets.
 
 The TUI ships as a single self-contained esbuild bundle at ``ui-tui/dist/entry.js``.
 We want a wheel to carry it so `pip`/`uv tool install` yields a working
@@ -15,6 +15,10 @@ Release builds run ``npm ci && npm run build`` first (see
 .github/workflows/release.yml), so the published wheel always carries the
 bundle; dev builds without it simply fall back to the source tree at runtime
 (see resolve_dist_entry() in raven/cli/tui_commands.py).
+
+Raven Web ships its source and lockfile rather than generated ``.next`` output or
+``node_modules``. An installed user can provision the Node dependencies with the
+exact ``npm --prefix <bundled-dir> ci`` command reported by ``raven web``.
 """
 
 from __future__ import annotations
@@ -37,3 +41,15 @@ class CustomBuildHook(BuildHookInterface):
                 "`npm --prefix ui-tui ci && npm --prefix ui-tui run build` before "
                 "building a release wheel."
             )
+
+        web = Path(self.root) / "ui-web"
+        if web.is_dir():
+            force_include = build_data.setdefault("force_include", {})
+            for source in web.rglob("*"):
+                relative = source.relative_to(web)
+                if (
+                    source.is_file()
+                    and source.suffix != ".tsbuildinfo"
+                    and not {"node_modules", ".next"}.intersection(relative.parts)
+                ):
+                    force_include[str(source)] = str(Path("raven/ui-web") / relative)
