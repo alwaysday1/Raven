@@ -37,7 +37,17 @@ export async function GET(request: Request, context: Context) {
       const send = (event: TurnEvent | { type: "notification"; payload: RpcNotification }) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
       };
-      unsubscribeTurn = await rpc.subscribe(id, send);
+      // Flush a first byte before the subscribe round-trip: the response
+      // headers are held back until the first chunk, and EventSource fires
+      // `open` (which gates message sending) only once they arrive.
+      controller.enqueue(encoder.encode(": connected\n\n"));
+      try {
+        unsubscribeTurn = await rpc.subscribe(id, send);
+      } catch (error) {
+        send({ type: "error", payload: { code: -1, message: error instanceof Error ? error.message : String(error) } });
+        controller.close();
+        return;
+      }
       unsubscribeNotifications = rpc.onNotification((notification) => {
         const conversationId = notification.params.conversation_id;
         if (!conversationId || conversationId === id) {
