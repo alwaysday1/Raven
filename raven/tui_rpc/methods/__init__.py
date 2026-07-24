@@ -19,9 +19,9 @@ the ui-tui frontend currently calls:
   (voice / browser / spawn_tree / process.stop / rollback / tools.configure)
   + 17 Wave 6.5 unaligned method names that return -32012
 
-Domains that are NOT yet aligned (turn.* / skill.* / model.* / mcp.*) are
-deliberately omitted from the umbrella — they wait for the frontend/backend
-alignment audit before being wired in.
+Domains that are NOT yet aligned (mcp.*) are deliberately omitted from the
+umbrella — they wait for the frontend/backend alignment audit before being
+wired in.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from raven.tui_rpc.methods.question import register_question_methods
 from raven.tui_rpc.methods.reload import register_reload_methods
 from raven.tui_rpc.methods.session import register_session_methods
 from raven.tui_rpc.methods.setup import register_setup_methods
+from raven.tui_rpc.methods.skill import register_skill_methods
 from raven.tui_rpc.methods.slash_routing import register_slash_routing_methods
 from raven.tui_rpc.methods.system import register_system_methods
 from raven.tui_rpc.methods.terminal import register_terminal_methods
@@ -133,6 +134,8 @@ def register_aligned_methods_except_system(
     # come AFTER register_stub_methods so session.status's real handler
     # supersedes the (now-removed) hermes-only stub entry.
     register_slash_routing_methods(dispatcher, confirm_broker=confirm_broker)
+    # skill.install — Skill Hub bundle install into the workspace skill tree.
+    register_skill_methods(dispatcher)
     # turn.{send,subscribe,unsubscribe,cancel}. The handlers
     # need a SubscriptionEmitter to push streaming events; when the caller
     # has not built one (demo runner / production path pre-wire) we skip
@@ -173,6 +176,7 @@ __all__ = [
     "register_terminal_methods",
     "register_stub_methods",
     "register_model_methods",
+    "register_skill_methods",
     "register_slash_routing_methods",
     "register_turn_methods",
     "register_confirm_methods",
