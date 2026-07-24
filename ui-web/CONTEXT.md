@@ -15,8 +15,18 @@ A Session whose key uses the `web:` Routing Tag. Web Sessions are stored by the 
 Runtime Session Manager and are isolated from TUI Sessions in the default session list.
 
 **Inspector**:
-The optional right-hand Web pane that shows Runtime model/provider state, Channel and
-Skill command output, and read-only workspace file previews.
+The optional right-hand Web pane that shows read-only workspace file previews.
+
+**System Dialog**:
+The centered modal opened from the sidebar Models / Skills / Plugins buttons. Each
+button opens one single-purpose dialog: model/provider configuration (switch model,
+save or clear provider keys), the Skill Hub browser, or the Channel table.
+
+**Skill Hub**:
+The evermind skill catalog at `skillhub.evermind.ai`. The Web browses it through the
+same-origin `/api/skillhub` route, which proxies the public search endpoint. Installing
+a skill goes through the `skill.install` TUI-RPC method: the Runtime downloads and
+extracts the bundle into `<workspace>/skills/hub`, where the skill registry picks it up.
 
 **Event Stream**:
 The server-sent events connection from a Next.js route to the browser. It adapts one
@@ -26,7 +36,8 @@ _Avoid_: calling it the Spine — it carries already-adapted Turn Events, not Ru
 ## Boundaries
 
 - Browser code calls only same-origin `/api/*` routes.
-- Server routes use TUI-RPC for Session and Turn operations.
+- Server routes use TUI-RPC for Session and Turn operations. The only external call is
+  the read-only Skill Hub search proxy.
 - Workspace previews are read-only, restricted to the launch directory, and limited to
   text files no larger than 1 MiB. Secret and generated directories are excluded.
 - The server binds to loopback only; Raven Web has no remote-access authentication model.

@@ -86,6 +86,7 @@ export interface ModelOptionProvider {
   is_current: boolean;
   models: string[];
   name: string;
+  needs_api_base?: boolean;
   slug: string;
   warning: string;
 }
@@ -100,4 +101,27 @@ export interface CliResult {
   exit_code: number;
   stderr: string;
   stdout: string;
+}
+
+export interface SkillHubItem {
+  id: string;
+  skill_id: string;
+  name: string;
+  description: string;
+  source: string;
+  category: string;
+  quality_score: number | null;
+  tags: string[];
+  source_url: string;
+  github_star: number | null;
+  license: string | null;
+  install_count: number | null;
+  download_url: string;
+}
+
+export interface SkillHubSearchResult {
+  items: SkillHubItem[];
+  total: number;
+  page: number;
+  limit: number;
 }

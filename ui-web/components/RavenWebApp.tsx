@@ -6,9 +6,7 @@ import {
   Check,
   CircleStop,
   Cpu,
-  FileText,
   GitBranch,
-  History,
   Image as ImageIcon,
   LoaderCircle,
   MessageSquarePlus,
@@ -31,7 +29,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { FileWorkbench } from "./FileWorkbench";
 import { MarkdownMessage } from "./MarkdownMessage";
-import { SystemPanel } from "./SystemPanel";
+import { SystemModal, type SystemSection } from "./SystemModal";
 import { WorkspaceExplorer } from "./WorkspaceExplorer";
 import type {
   ClarifyRequest,
@@ -92,13 +90,11 @@ export function RavenWebApp() {
   const [overview, setOverview] = useState<Overview>();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightMode, setRightMode] = useState<"files" | "system">("files");
-  const [systemTab, setSystemTab] = useState<"models" | "skills" | "plugins">("models");
+  const [systemSection, setSystemSection] = useState<SystemSection>();
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [workspace, setWorkspace] = useState<WorkspaceDirectoryResult>();
   const [openFiles, setOpenFiles] = useState<WorkspaceFileResult[]>([]);
   const [activeFilePath, setActiveFilePath] = useState<string>();
-  const [branchesOpen, setBranchesOpen] = useState(false);
   const [interaction, setInteraction] = useState<Interaction>();
   const [clarifyAnswer, setClarifyAnswer] = useState("");
   const streamMessageId = useRef<string | undefined>(undefined);
@@ -119,7 +115,6 @@ export function RavenWebApp() {
         ? current.map((file) => file.path === result.path ? result : file)
         : [...current, result]);
       setActiveFilePath(result.path);
-      setRightMode("files");
       setRightOpen(true);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : String(requestError));
@@ -134,11 +129,17 @@ export function RavenWebApp() {
     });
   }, []);
 
-  const openSystemPanel = useCallback((tab: "models" | "skills" | "plugins" = "models") => {
-    setSystemTab(tab);
-    setRightMode("system");
-    setRightOpen(true);
-    setBranchesOpen(false);
+  const openSystemModal = useCallback((section: SystemSection) => {
+    setSystemSection(section);
+  }, []);
+
+  const handleModelChange = useCallback(async (model: string) => {
+    setSessionInfo((current) => current ? { ...current, model } : current);
+    try {
+      setOverview(await jsonRequest<Overview>("/api/overview"));
+    } catch {
+      // The picker already applied the change; a stale overview is acceptable.
+    }
   }, []);
 
   const openSession = useCallback(async (id: string) => {
@@ -361,23 +362,6 @@ export function RavenWebApp() {
     setSessions((current) => current.map((item) => item.id === session.id ? { ...item, title } : item));
   };
 
-  const branchCurrentSession = async () => {
-    if (!sessionId) return;
-    setError(undefined);
-    try {
-      const result = await jsonRequest<{ session_id: string | null }>(`/api/sessions/${encodeURIComponent(sessionId)}/branch`, { method: "POST" });
-      if (!result.session_id) {
-        setError("Add at least one message before creating a branch.");
-        return;
-      }
-      await refreshSessions();
-      await openSession(result.session_id);
-      setBranchesOpen(false);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : String(requestError));
-    }
-  };
-
   const respondToInteraction = async (answer: boolean | string) => {
     if (!interaction) return;
     await jsonRequest("/api/interactions", {
@@ -392,7 +376,6 @@ export function RavenWebApp() {
     setClarifyAnswer("");
   };
 
-  const currentSession = sessions.find((session) => session.id === sessionId);
   const usage = sessionInfo?.usage;
   const displayRoot = workspace?.root.replace(/^\/Users\/[^/]+/, "~") ?? "Opening workspace...";
 
@@ -423,9 +406,9 @@ export function RavenWebApp() {
         </nav>
         {workspace ? <WorkspaceExplorer initialDirectory={workspace} onOpenFile={(path) => void openWorkspaceFile(path)} /> : <section className="explorer-pane"><div className="explorer-header"><span>Explorer</span></div><div className="explorer-tree"><p>Loading files...</p></div></section>}
         <nav className="sidebar-footer" aria-label="Raven configuration">
-          <button onClick={() => openSystemPanel("models")} type="button"><Boxes size={16} /> Models</button>
-          <button onClick={() => openSystemPanel("skills")} type="button"><Sparkles size={16} /> Skills</button>
-          <button onClick={() => openSystemPanel("plugins")} type="button"><Wrench size={16} /> Plugins</button>
+          <button onClick={() => openSystemModal("models")} type="button"><Boxes size={16} /> Models</button>
+          <button onClick={() => openSystemModal("skills")} type="button"><Sparkles size={16} /> Skills</button>
+          <button onClick={() => openSystemModal("plugins")} type="button"><Wrench size={16} /> Plugins</button>
         </nav>
       </aside>}
 
@@ -435,19 +418,8 @@ export function RavenWebApp() {
             <button className="toolbar-icon" onClick={() => setSidebarOpen((value) => !value)} aria-label="Toggle sidebar" type="button">{sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
             <button className="toolbar-icon" onClick={() => setTheme((value) => value === "light" ? "dark" : "light")} aria-label="Toggle theme" type="button">{theme === "light" ? <Moon size={17} /> : <Sun size={17} />}</button>
           </div>
-          <nav className="task-toolbar" aria-label="Task actions">
-            <button onClick={() => setSidebarOpen(true)} type="button"><History size={15} /> Full history</button>
-            <button disabled={!currentSession} onClick={() => currentSession && void renameSession(currentSession)} type="button"><Pencil size={14} /> Generate title</button>
-            <button className={branchesOpen ? "active" : ""} onClick={() => setBranchesOpen((value) => !value)} type="button"><GitBranch size={15} /> Branches</button>
-            <button className={rightMode === "system" && rightOpen ? "active" : ""} onClick={() => openSystemPanel("models")} type="button"><FileText size={15} /> System</button>
-          </nav>
           <button className="toolbar-icon topbar-right" onClick={() => setRightOpen((value) => !value)} aria-label="Toggle right panel" type="button">{rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}</button>
         </header>
-        {branchesOpen && <div className="branches-popover">
-          <strong>Conversation branches</strong>
-          <p>Create a new session carrying the current transcript.</p>
-          <button disabled={!messages.length || busy} onClick={() => void branchCurrentSession()} type="button"><GitBranch size={14} /> Branch current session</button>
-        </div>}
         <div className="message-scroll">
           {loading ? <div className="center-state"><LoaderCircle className="spin" size={24} /><span>Opening Raven…</span></div>
             : messages.length === 0 ? <div className="empty-state"><div className="empty-wordmark"><Bot size={26} /><span>Raven Web</span></div><p><span>web v{String(overview?.version.version ?? sessionInfo?.version ?? "dev")}</span><span>raven v{sessionInfo?.version ?? "dev"}</span></p></div>
@@ -481,9 +453,9 @@ export function RavenWebApp() {
         </form>
       </section>
 
-      {rightOpen && (rightMode === "files"
-        ? <FileWorkbench activePath={activeFilePath} files={openFiles} onClose={closeWorkspaceFile} onClosePanel={() => setRightOpen(false)} onSelect={setActiveFilePath} />
-        : <SystemPanel key={systemTab} initialTab={systemTab} onClose={() => setRightOpen(false)} overview={overview} sessionInfo={sessionInfo} />)}
+      {rightOpen && <FileWorkbench activePath={activeFilePath} files={openFiles} onClose={closeWorkspaceFile} onClosePanel={() => setRightOpen(false)} onSelect={setActiveFilePath} />}
+
+      {systemSection && <SystemModal key={systemSection} section={systemSection} onClose={() => setSystemSection(undefined)} onModelChange={(model) => void handleModelChange(model)} overview={overview} sessionId={sessionId} sessionInfo={sessionInfo} />}
 
       {interaction && <div className="modal-backdrop" role="presentation"><section className="interaction-modal" role="dialog" aria-modal="true" aria-labelledby="interaction-title">
         <span className="modal-icon"><Sparkles size={20} /></span><h2 id="interaction-title">Raven needs your input</h2><p>{interaction.kind === "confirm" ? interaction.value.prompt : interaction.value.question}</p>
