@@ -17,6 +17,7 @@ single-argument dispatcher handlers.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -37,6 +38,8 @@ if TYPE_CHECKING:
     from raven.tui_rpc.dispatcher import Dispatcher
 
 _TURN_FAILED_CODE = -32099
+TurnRuntime = tuple[Scheduler | None, dict[str, str] | None, RpcError | None]
+TurnRuntimeFactory = Callable[[], Awaitable[TurnRuntime]]
 
 # ---------------------------------------------------------------------------
 # Module-level state
@@ -100,6 +103,7 @@ async def turn_send(
     scheduler: Scheduler | None = None,
     turn_ids: dict[str, str] | None = None,
     build_error: RpcError | None = None,
+    runtime_factory: TurnRuntimeFactory | None = None,
 ) -> dict[str, Any]:
     """``turn.send`` — submit a turn onto the spine, return ``{turn_id, accepted}``.
 
@@ -122,6 +126,9 @@ async def turn_send(
     _resolve_model(parsed)
 
     turn_id = uuid4().hex
+
+    if scheduler is None and runtime_factory is not None:
+        scheduler, turn_ids, build_error = await runtime_factory()
 
     if scheduler is None:
         # No agent loop wired (build failed / no provider). Surface per-turn as
@@ -270,6 +277,7 @@ def register_turn_methods(
     scheduler: Scheduler | None = None,
     turn_ids: dict[str, str] | None = None,
     build_error: RpcError | None = None,
+    runtime_factory: TurnRuntimeFactory | None = None,
 ) -> None:
     """Register ``turn.{send,subscribe,unsubscribe,cancel}`` on a dispatcher.
 
@@ -286,6 +294,7 @@ def register_turn_methods(
             scheduler=scheduler,
             turn_ids=turn_ids,
             build_error=build_error,
+            runtime_factory=runtime_factory,
         )
 
     async def _subscribe(params: dict[str, Any]) -> dict[str, Any]:
@@ -309,4 +318,5 @@ __all__ = [
     "turn_subscribe",
     "turn_unsubscribe",
     "turn_cancel",
+    "TurnRuntimeFactory",
 ]

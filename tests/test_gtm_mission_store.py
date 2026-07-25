@@ -40,7 +40,7 @@ def test_mission_persists_host_workers_artifacts_and_usage(tmp_path: Path):
     service = build_service(tmp_path)
     mission = service.create_mission(
         title="Promote Raven",
-        objective="Win investor attention with a self-evolving GTM organization",
+        objective="Build a self-evolving GTM organization",
         brand="Raven",
         leader=HostIdentity(platform="codex", label="Codex"),
     )
@@ -58,7 +58,7 @@ def test_mission_persists_host_workers_artifacts_and_usage(tmp_path: Path):
         mission.id,
         worker.id,
         status="completed",
-        summary="Found three investor-ready market signals.",
+        summary="Found three evidence-backed market signals.",
         usage=UsageTotals(input_tokens=2400, output_tokens=380, cost_usd=0.04),
     )
     service.add_artifact(
@@ -86,7 +86,7 @@ def test_evaluation_evolution_and_cross_host_handoff_survive_reload(tmp_path: Pa
     service = build_service(tmp_path)
     mission = service.create_mission(
         title="Promote Raven",
-        objective="Produce the investor demo",
+        objective="Produce the launch plan",
         brand="Raven",
         leader=HostIdentity(platform="codex", label="Codex Desktop", session_ref="codex:demo"),
     )
@@ -99,7 +99,7 @@ def test_evaluation_evolution_and_cross_host_handoff_survive_reload(tmp_path: Pa
         metrics={"qualified_interest": 0.34},
     )
     proposal = EvolutionProposal(
-        capability="investor_positioning",
+        capability="market_positioning",
         from_version="v1",
         to_version="v2",
         hypothesis="Outcome-first positioning will improve qualified interest.",
@@ -122,7 +122,7 @@ def test_evaluation_evolution_and_cross_host_handoff_survive_reload(tmp_path: Pa
     assert reloaded.handoffs[0].from_host.platform == "codex"
     assert reloaded.evolutions[0].status == "promoted"
     assert reloaded.evolutions[0].benchmark_delta == 0.21
-    assert reloaded.capabilities["investor_positioning"] == "v2"
+    assert reloaded.capabilities["market_positioning"] == "v2"
     assert any(event.type == "mission.handoff" for event in reloaded.events)
 
 
@@ -130,12 +130,12 @@ def test_evolution_rejects_ungoverned_transition(tmp_path: Path) -> None:
     service = build_service(tmp_path)
     mission = service.create_mission(
         title="Promote Raven",
-        objective="Improve investor positioning.",
+        objective="Improve market positioning.",
         brand="Raven",
         leader=HostIdentity(platform="codex", label="Codex"),
     )
     proposal = EvolutionProposal(
-        capability="investor_positioning",
+        capability="market_positioning",
         from_version="v1",
         to_version="v2",
         hypothesis="A durable-organization narrative will improve clarity.",
@@ -145,3 +145,52 @@ def test_evolution_rejects_ungoverned_transition(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="invalid evolution transition"):
         service.set_evolution_status(mission.id, proposal.id, status="promoted")
+
+
+def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path: Path) -> None:
+    service = build_service(tmp_path)
+    mission = service.create_mission(
+        title="Promote Raven",
+        objective="Deliver a verified launch plan.",
+        brand="Raven",
+        leader=HostIdentity(platform="raven", label="Raven"),
+    )
+    completed = WorkerRun(
+        role="researcher",
+        label="Researcher",
+        task="Collect evidence.",
+        model_tier="fast",
+        model="test-model",
+        provider="test-provider",
+    )
+    failed = WorkerRun(
+        role="operator",
+        label="Operator",
+        task="Create the launch plan.",
+        model_tier="balanced",
+        model="test-model",
+        provider="test-provider",
+    )
+    service.delegate_worker(mission.id, completed)
+    service.delegate_worker(mission.id, failed)
+    service.update_worker(mission.id, completed.id, status="completed", usage=UsageTotals(input_tokens=10))
+    service.update_worker(mission.id, failed.id, status="failed", summary="timeout", usage=UsageTotals(input_tokens=20))
+    service.add_artifact(
+        mission.id,
+        Artifact(
+            kind="source_dossier",
+            title="Source dossier",
+            summary="Evidence collected.",
+            content="# Evidence",
+            producer_worker_id=completed.id,
+        ),
+    )
+
+    retried = service.prepare_mission_retry(mission.id)
+
+    assert retried.workers[0].status == "completed"
+    assert retried.workers[1].status == "queued"
+    assert retried.workers[1].summary is None
+    assert retried.usage.input_tokens == 10
+    assert len(retried.artifacts) == 1
+    assert retried.events[-1].type == "mission.resumed"

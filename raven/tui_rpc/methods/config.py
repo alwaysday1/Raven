@@ -34,6 +34,7 @@ from raven.providers.registry import find_by_model
 from raven.tui_rpc.errors import (
     ConfigFieldReadonlyError,
     ConfigValidationError,
+    InternalError,
     ModelNotAvailableError,
     ModelSwitchInTurnError,
 )
@@ -312,9 +313,16 @@ def _set_model(
     payload = _load_config()
     previous = _get_nested(payload, "agents.defaults.model")
 
-    loop = agent_loop_factory() if agent_loop_factory is not None else None
+    loop = None
+    factory_failed = False
+    if agent_loop_factory is not None:
+        try:
+            loop = agent_loop_factory()
+        except InternalError:
+            factory_failed = True
+
     built_provider = None
-    if loop is not None:
+    if loop is not None or factory_failed:
         runtime = load_runtime_config(None, None)
         runtime.agents.defaults.model = raw_value
         if new_provider is not None:

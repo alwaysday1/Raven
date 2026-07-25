@@ -111,9 +111,21 @@ export function ModelsPanel({ initialOptions, onModelChange, sessionId, sessionI
               <small>{provider.authenticated ? "connected" : "not connected"}</small>
             </button>
             {isExpanded && <div className="provider-detail">
+              {!provider.authenticated && (
+                provider.auth_type === "oauth"
+                  ? <p className="provider-hint">{provider.warning || `Authenticate this provider from a terminal.`}</p>
+                  : <div className="key-form">
+                    <input aria-label={`${provider.name} API key`} onChange={(event) => setKeyInput(event.target.value)} placeholder="API key" type="password" value={keyInput} />
+                    {provider.needs_api_base && <input aria-label={`${provider.name} API base URL`} onChange={(event) => setBaseInput(event.target.value)} placeholder="API base URL" value={baseInput} />}
+                    <button disabled={busy || !keyInput.trim() || (provider.needs_api_base && !baseInput.trim())} onClick={() => void saveKey(provider)} type="button">
+                      {busy ? <LoaderCircle className="spin" size={12} /> : <KeyRound size={12} />} Connect
+                    </button>
+                  </div>
+              )}
+              {!provider.authenticated && provider.models.length > 0 && <p className="provider-hint">Connect this provider to select a model.</p>}
               {provider.models.length > 0 && <div className="model-list">
                 {provider.models.map((model) => (
-                  <button className={isCurrentModel(provider, model) ? "selected" : ""} disabled={busy} key={model} onClick={() => void selectModel(provider, model)} type="button">
+                  <button className={isCurrentModel(provider, model) ? "selected" : ""} disabled={busy || !provider.authenticated} key={model} onClick={() => void selectModel(provider, model)} type="button">
                     {isCurrentModel(provider, model) ? <Check size={12} /> : null} {model}
                   </button>
                 ))}
@@ -122,15 +134,7 @@ export function ModelsPanel({ initialOptions, onModelChange, sessionId, sessionI
                 ? <div className="provider-actions">
                   <button disabled={busy} onClick={() => void disconnect(provider)} type="button"><Unplug size={12} /> Disconnect</button>
                 </div>
-                : provider.auth_type === "oauth"
-                  ? <p className="provider-hint">{provider.warning || `Authenticate this provider from a terminal.`}</p>
-                  : <div className="key-form">
-                    <input aria-label={`${provider.name} API key`} onChange={(event) => setKeyInput(event.target.value)} placeholder="API key" type="password" value={keyInput} />
-                    {provider.needs_api_base && <input aria-label={`${provider.name} API base URL`} onChange={(event) => setBaseInput(event.target.value)} placeholder="API base URL" value={baseInput} />}
-                    <button disabled={busy || !keyInput.trim() || (provider.needs_api_base && !baseInput.trim())} onClick={() => void saveKey(provider)} type="button">
-                      {busy ? <LoaderCircle className="spin" size={12} /> : <KeyRound size={12} />} Connect
-                    </button>
-                  </div>}
+                : null}
             </div>}
           </div>
         );

@@ -210,6 +210,21 @@ export interface GtmMissionEvent {
   at: string;
 }
 
+export interface GtmMissionActivity {
+  id: string;
+  worker_id: string;
+  worker_label: string;
+  attempt: number;
+  sequence: number;
+  tool_name: string;
+  status: "succeeded" | "failed";
+  summary: string;
+  target?: string | null;
+  captured_at?: string | null;
+  verified: boolean;
+  bytes_written?: number | null;
+}
+
 export interface GtmMission {
   id: string;
   title: string;
@@ -228,4 +243,35 @@ export interface GtmMission {
   metadata: JsonObject;
   created_at: string;
   updated_at: string;
+}
+
+export interface GtmWorkerTemplate {
+  role: string;
+  label: string;
+  task: string;
+  model_tier: "fast" | "balanced" | "premium" | "judge" | "local";
+  artifact_kind: string;
+  artifact_title: string;
+}
+
+export interface GtmMissionTemplate {
+  id: string;
+  name: string;
+  name_zh: string;
+  description: string;
+  description_zh: string;
+  capability: string;
+  workers: GtmWorkerTemplate[];
+}
+
+export interface GtmEvidenceScreenshot {
+  id: string;
+  title: string;
+  caption: string;
+  scenario: "entry" | "creation" | "execution" | "recovery" | "delivery" | "evaluation";
+  filename: string;
+  mission_id?: string | null;
+  source_url?: string | null;
+  captured_at: string;
+  order: number;
 }

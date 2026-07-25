@@ -1,4 +1,4 @@
-"""Deterministic investor demo built on the production GTM mission ledger."""
+"""Deterministic GTM workflow built on the production mission ledger."""
 
 from __future__ import annotations
 
@@ -23,18 +23,18 @@ class GtmDemoRunner:
         mission = self.service.create_mission(
             title="Promote Raven",
             objective=(
-                "Show investors that Codex or Claude Code can lead a durable digital organization "
-                "whose workers, artifacts, evaluations, and learned capabilities survive the host session."
+                "Run a Raven market launch through a durable digital organization whose workers, artifacts, "
+                "evaluations, and learned capabilities survive the host session."
             ),
             brand="Raven",
-            leader=HostIdentity(platform="codex", label="Codex", session_ref="codex:investor-demo"),
-            metadata={"demo": True, "demo_stage": 0, "campaign": "Raven investor launch"},
+            leader=HostIdentity(platform="codex", label="Codex", session_ref="codex:gtm-sample"),
+            metadata={"demo": True, "demo_stage": 0, "campaign": "Raven market launch"},
         )
         workers = [
             WorkerRun(
                 role="market_signal_scout",
                 label="Market Signal Scout",
-                task="Find the strongest investor narrative for durable agent organizations.",
+                task="Find the strongest market signal for durable agent organizations.",
                 model_tier="fast",
                 model="configured:fast",
                 provider="raven-router",
@@ -50,7 +50,7 @@ class GtmDemoRunner:
             WorkerRun(
                 role="campaign_operator",
                 label="Campaign Operator",
-                task="Produce the investor launch campaign and recording-ready deliverables.",
+                task="Produce the Raven market launch campaign and reusable deliverables.",
                 model_tier="fast",
                 model="configured:fast",
                 provider="raven-router",
@@ -66,7 +66,7 @@ class GtmDemoRunner:
             WorkerRun(
                 role="growth_evaluator",
                 label="Growth Evaluator",
-                task="Compare the original and evolved campaign against investor-interest criteria.",
+                task="Compare the original and evolved campaign against measurable market criteria.",
                 model_tier="judge",
                 model="configured:judge",
                 provider="raven-router",
@@ -171,10 +171,10 @@ class GtmDemoRunner:
             Artifact(
                 kind="advisor_memo",
                 title="Premium Advisor Decision",
-                summary="Do not demo more chat. Demo continuity, evidence, and improvement.",
+                summary="Lead with continuity, evidence, and measurable improvement instead of more chat.",
                 content=(
                     "# Decision\n\n"
-                    "The investor moment is the handoff: Codex creates and leads the mission, Raven preserves the "
+                    "The decisive proof is continuity: Codex creates and leads the mission, Raven preserves the "
                     "organization, and Claude Code resumes it with every worker, artifact, metric, and upgrade intact."
                 ),
                 producer_worker_id=advisor.id,
@@ -189,19 +189,19 @@ class GtmDemoRunner:
             mission.id,
             operator.id,
             status="completed",
-            summary="Delivered the investor narrative, launch assets, and recording storyboard.",
+            summary="Delivered the market narrative, launch assets, and operating sequence.",
             usage=UsageTotals(input_tokens=9_100, output_tokens=2_420, cost_usd=0.12),
         )
         return self.service.add_artifact(
             mission.id,
             Artifact(
                 kind="campaign_kit",
-                title="Raven Investor Launch Kit",
-                summary="A recording-ready campaign built around durable agent organization.",
+                title="Raven Market Launch Kit",
+                summary="A reusable campaign built around durable agent organization.",
                 content=(
                     "# Launch kit\n\n"
                     "## Headline\nRaven turns the best coding agents into a persistent digital organization.\n\n"
-                    "## Demo arc\nCodex creates → workers deliver → advisor decides → evaluator measures → "
+                    "## Operating sequence\nCodex creates → workers deliver → advisor decides → evaluator measures → "
                     "Raven evolves → Claude Code takes over."
                 ),
                 producer_worker_id=operator.id,
@@ -229,16 +229,16 @@ class GtmDemoRunner:
                 findings=[
                     "The new narrative clearly complements Codex and Claude Code.",
                     "Cross-host continuity creates a memorable proof point.",
-                    "Artifact and cost visibility makes the demo auditable rather than theatrical.",
+                    "Artifact and cost visibility makes execution auditable rather than theatrical.",
                 ],
-                metrics={"investor_clarity": 0.91, "differentiation": 0.88, "demo_credibility": 0.84},
+                metrics={"market_clarity": 0.91, "differentiation": 0.88, "execution_credibility": 0.84},
             ),
         )
 
     def _evolve(self, mission: GtmMission) -> GtmMission:
         evaluation = mission.evaluations[-1]
         proposal = EvolutionProposal(
-            capability="investor_positioning",
+            capability="market_positioning",
             from_version="v1",
             to_version="v2",
             hypothesis="Host-led organizational continuity is more differentiated than generic multi-agent autonomy.",
@@ -264,9 +264,9 @@ class GtmDemoRunner:
             to_host=HostIdentity(
                 platform="claude_code",
                 label="Claude Code",
-                session_ref="claude:investor-demo",
+                session_ref="claude:gtm-sample",
             ),
-            reason="Demonstrate that the organization survives the original Codex session.",
+            reason="Continue the same organization after the original Codex session.",
         )
 
         def note(updated: GtmMission) -> GtmMission:

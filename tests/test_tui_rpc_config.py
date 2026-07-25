@@ -21,6 +21,7 @@ import pytest
 from raven.tui_rpc.errors import (
     ConfigFieldReadonlyError,
     ConfigValidationError,
+    InternalError,
     ModelNotAvailableError,
     ModelSwitchInTurnError,
 )
@@ -235,6 +236,40 @@ async def test_config_set_model_unconstructable_preserves_previous(fake_home: Pa
     assert loop.provider == "keep-prov"
     cfg = json.loads((fake_home / ".raven" / "config.json").read_text())
     assert cfg["agents"]["defaults"]["model"] == "anthropic/claude-sonnet-4-5"
+
+
+async def test_config_set_model_recovers_from_latched_startup_error(fake_home: Path, monkeypatch) -> None:
+    import raven.tui_rpc.methods.config as config_mod
+
+    new_provider = SimpleNamespace(name="openrouter")
+    monkeypatch.setattr(config_mod, "is_turn_active", lambda _key: False)
+    monkeypatch.setattr(config_mod, "make_provider", lambda _cfg: new_provider)
+    monkeypatch.setattr(
+        config_mod,
+        "load_runtime_config",
+        lambda *a, **k: SimpleNamespace(agents=SimpleNamespace(defaults=SimpleNamespace(model="", provider="auto"))),
+    )
+
+    def _latched_startup_error():
+        raise InternalError(
+            detail="No API key configured",
+            data={"reason": "tui_init_crash", "exception_message": "No API key configured"},
+        )
+
+    result = await config_set(
+        {
+            "key": "model",
+            "value": "anthropic/claude-opus-4.8",
+            "provider": "openrouter",
+            "session_id": "web:default",
+        },
+        agent_loop_factory=_latched_startup_error,
+    )
+
+    assert result["applied"] is True
+    cfg = json.loads((fake_home / ".raven" / "config.json").read_text())
+    assert cfg["agents"]["defaults"]["model"] == "anthropic/claude-opus-4.8"
+    assert cfg["agents"]["defaults"]["provider"] == "openrouter"
 
 
 # ----------------------------------------------------------------------------

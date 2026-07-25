@@ -139,6 +139,67 @@ async def test_synthesized_reply_lands_in_history(workspace):
     assert not any("used up the tool-calling budget" in (m.get("content") or "") for m in messages)
 
 
+@pytest.mark.asyncio
+async def test_run_turn_can_override_iteration_budget(workspace):
+    provider = _ToolThenSynthProvider()
+    agent = AgentLoop(
+        provider=provider,
+        workspace=workspace,
+        model="stub",
+        max_iterations=8,
+        restrict_to_workspace=True,
+        runtime_config=RuntimeConfig(checkpoint=CheckpointConfig(policy="never")),
+    )
+    text_sink = {}
+
+    async def emit(_event):
+        return None
+
+    await agent.run_turn(
+        TurnRequest(
+            origin=Origin.SUBAGENT,
+            source=Source(channel="test", chat_id="c2", sender_id="worker", chat_type=ChatType.DM),
+            text="do the thing",
+        ),
+        emit,
+        lambda: [],
+        stream=False,
+        text_sink=text_sink,
+        max_iterations=1,
+    )
+
+    assert provider.tool_iterations == 1
+    assert provider.synth_calls == 1
+    assert text_sink["text"] == "Partial summary: did A and B; C is still pending."
+
+
+@pytest.mark.asyncio
+async def test_run_turn_can_withhold_tools(workspace):
+    provider = _ToolThenSynthProvider()
+    agent = _make_agent(workspace, provider)
+    text_sink = {}
+
+    async def emit(_event):
+        return None
+
+    await agent.run_turn(
+        TurnRequest(
+            origin=Origin.SUBAGENT,
+            source=Source(channel="test", chat_id="c3", sender_id="worker", chat_type=ChatType.DM),
+            text="synthesize the evidence",
+        ),
+        emit,
+        lambda: [],
+        stream=False,
+        text_sink=text_sink,
+        tools_enabled=False,
+    )
+
+    assert provider.tool_iterations == 0
+    assert provider.synth_calls == 1
+    assert text_sink["text"] == "Partial summary: did A and B; C is still pending."
+
+
 # --------------------------------------------------------------------------- #
 # Unit-level: _synthesize_final_on_exhaustion behavior                         #
 # --------------------------------------------------------------------------- #
@@ -159,6 +220,35 @@ class _RecordingProvider:
         return self._response
 
 
+@pytest.mark.asyncio
+async def test_run_turn_can_limit_output_tokens(workspace):
+    provider = _RecordingProvider(response=LLMResponse(content="focused artifact", finish_reason="stop"))
+    agent = _make_agent(workspace, provider)
+    text_sink = {}
+
+    async def emit(_event):
+        return None
+
+    await agent.run_turn(
+        TurnRequest(
+            origin=Origin.SUBAGENT,
+            source=Source(channel="test", chat_id="c4", sender_id="worker", chat_type=ChatType.DM),
+            text="write a focused artifact",
+        ),
+        emit,
+        lambda: [],
+        stream=False,
+        text_sink=text_sink,
+        tools_enabled=False,
+        max_output_tokens=1536,
+        reasoning_effort="none",
+    )
+
+    assert provider.calls[0]["max_tokens"] == 1536
+    assert provider.calls[0]["reasoning_effort"] == "none"
+    assert text_sink["text"] == "focused artifact"
+
+
 def _bind_synth(provider, max_iterations: int = 40):
     fake_self = SimpleNamespace(
         provider=provider,
@@ -175,7 +265,7 @@ async def test_synthesis_withholds_tools_and_threads_fallback_chain():
     )
     synth = _bind_synth(provider)
 
-    result = await synth([{"role": "user", "content": "hi"}], "primary", ["backup"])
+    result = await synth([{"role": "user", "content": "hi"}], "primary", ["backup"], 40)
 
     assert result == "wrapped up"
     assert len(provider.calls) == 1
@@ -205,7 +295,7 @@ async def test_synthesis_falls_back_to_static_on_error_finish():
         response=LLMResponse(content="503 overloaded", finish_reason="error"),
     )
     synth = _bind_synth(provider, max_iterations=40)
-    result = await synth([], "m", None)
+    result = await synth([], "m", None, 40)
     assert result == _MAX_ITER_STATIC_FALLBACK.format(n=40)
 
 
@@ -215,7 +305,7 @@ async def test_synthesis_falls_back_to_static_on_empty_content():
         response=LLMResponse(content="", finish_reason="stop"),
     )
     synth = _bind_synth(provider, max_iterations=7)
-    result = await synth([], "m", None)
+    result = await synth([], "m", None, 7)
     assert result == _MAX_ITER_STATIC_FALLBACK.format(n=7)
 
 
@@ -223,5 +313,5 @@ async def test_synthesis_falls_back_to_static_on_empty_content():
 async def test_synthesis_falls_back_to_static_on_exception():
     provider = _RecordingProvider(raises=RuntimeError("boom"))
     synth = _bind_synth(provider, max_iterations=40)
-    result = await synth([], "m", None)
+    result = await synth([], "m", None, 40)
     assert result == _MAX_ITER_STATIC_FALLBACK.format(n=40)

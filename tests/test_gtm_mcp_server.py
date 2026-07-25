@@ -25,5 +25,6 @@ async def test_mcp_server_exposes_host_led_mission_tools(tmp_path: Path):
     assert "raven_gtm_record_artifact" in names
     assert "raven_gtm_set_evolution_status" in names
     assert "raven_gtm_handoff" in names
-    assert "raven_gtm_create_investor_demo" in names
+    assert "raven_gtm_create_sample_mission" in names
+    assert "raven_gtm_advance_sample_mission" in names
     assert all(descriptions[name] for name in names)

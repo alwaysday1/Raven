@@ -546,21 +546,26 @@ async def _run_rpc_server_until_done(
     except RpcError as e:
         build_error = e
 
-    # Late-bind the QuestionBroker into the tools that ask the user mid-turn, now
-    # that the loop (and its tool registry) exists; the broker was built up-front.
-    # deep_research goes through the loop so a tool built later by promotion (a
-    # mid-session enable) inherits the broker too, not just the startup one.
-    if agent_loop is not None:
-        if (ask_tool := agent_loop.tools.get("ask_user")) is not None and hasattr(ask_tool, "set_broker"):
+    def _bind_question_broker(loop) -> None:
+        if (ask_tool := loop.tools.get("ask_user")) is not None and hasattr(ask_tool, "set_broker"):
             ask_tool.set_broker(question_broker)
-        agent_loop.set_deep_research_broker(question_broker)
+        loop.set_deep_research_broker(question_broker)
+
+    if agent_loop is not None:
+        _bind_question_broker(agent_loop)
 
     def _agent_loop_factory():
+        nonlocal agent_loop, build_error
         if agent_loop is not None:
             return agent_loop
-        if build_error is not None:
-            raise build_error
-        return None
+        try:
+            agent_loop = _build_tui_agent_loop()
+        except RpcError as e:
+            build_error = e
+            raise
+        build_error = None
+        _bind_question_broker(agent_loop)
+        return agent_loop
 
     # Wire the spine turn path: build_tui assembles the Scheduler + delivery hub
     # + streaming sink the turn.* handlers submit onto. Only when an agent loop
@@ -570,38 +575,49 @@ async def _run_rpc_server_until_done(
     turn_scheduler = None
     turn_ids: dict[str, str] = {}
     turn_teardown = None
-    if agent_loop is not None:
-        from types import SimpleNamespace
+    turn_runtime_lock = asyncio.Lock()
 
-        from raven.cli._cron_handler import make_on_cron_job
+    async def _ensure_turn_runtime():
+        nonlocal turn_scheduler, turn_ids, turn_teardown, build_error
+        if turn_scheduler is not None:
+            return turn_scheduler, turn_ids, None
+        async with turn_runtime_lock:
+            if turn_scheduler is not None:
+                return turn_scheduler, turn_ids, None
+            try:
+                loop = _agent_loop_factory()
+            except RpcError as e:
+                return None, turn_ids, e
 
-        # Build the spine before wiring cron: a reminder submits a CRON turn
-        # through this scheduler, captured non-streaming and read back via
-        # cron_readback so the wrapper can fan it out as a cron.delivered event.
-        cron_readback: dict[str, str] = {}
-        turn_scheduler, turn_hub, turn_ids, turn_teardown = build_tui(
-            agent_loop,
-            emitter,
-            channel=surface_channel,
-            on_turn_end=turn_module.clear_active,
-            readback_texts=cron_readback,
-        )
-        # Subagent result re-injection submits a SUBAGENT-origin turn.
-        agent_loop.subagents.set_submit(turn_scheduler.submit)
-        # Cron reminders run as CRON turns through the scheduler; the wrapper fans
-        # the reply out as cron.delivered to every session. on_job must be wired
-        # before cron.start() so an immediately-firing job has its callback.
-        if agent_loop.cron_service is not None:
-            base_on_cron = make_on_cron_job(
-                agent_loop,
-                turn_hub,
-                submit=turn_scheduler.submit,
+            from types import SimpleNamespace
+
+            from raven.cli._cron_handler import make_on_cron_job
+
+            cron_readback: dict[str, str] = {}
+            turn_scheduler, turn_hub, turn_ids, turn_teardown = build_tui(
+                loop,
+                emitter,
+                channel=surface_channel,
+                on_turn_end=turn_module.clear_active,
                 readback_texts=cron_readback,
-                channel_manager=SimpleNamespace(enabled_channels=[surface_channel]),
-                default_channel=surface_channel,
             )
-            agent_loop.cron_service.on_job = _build_cron_callback_spine(base_on_cron, emitter)
-            await agent_loop.cron_service.start()
+            loop.subagents.set_submit(turn_scheduler.submit)
+            if loop.cron_service is not None:
+                base_on_cron = make_on_cron_job(
+                    loop,
+                    turn_hub,
+                    submit=turn_scheduler.submit,
+                    readback_texts=cron_readback,
+                    channel_manager=SimpleNamespace(enabled_channels=[surface_channel]),
+                    default_channel=surface_channel,
+                )
+                loop.cron_service.on_job = _build_cron_callback_spine(base_on_cron, emitter)
+                await loop.cron_service.start()
+            build_error = None
+            return turn_scheduler, turn_ids, None
+
+    if agent_loop is not None:
+        await _ensure_turn_runtime()
 
     # Wrap system.hello to latch the handshake event; the umbrella below
     # registers everything else (cli.dispatch + setup.status + reload.mcp +
@@ -622,6 +638,7 @@ async def _run_rpc_server_until_done(
         scheduler=turn_scheduler,
         turn_ids=turn_ids,
         build_error=build_error,
+        turn_runtime_factory=_ensure_turn_runtime,
     )
 
     serve_task = asyncio.create_task(server.serve_forever())

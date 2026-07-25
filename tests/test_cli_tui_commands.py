@@ -385,6 +385,33 @@ async def test_rpc_runner_uses_requested_frontend_routing_tag(rpc_server_deps) -
     assert rpc_server_deps["build_tui_kwargs"]["channel"] == "web"
 
 
+async def test_rpc_runner_turn_runtime_recovers_after_startup_error(rpc_server_deps, monkeypatch) -> None:
+    from raven.tui_rpc.errors import InternalError
+    from raven.tui_rpc.methods import register_aligned_methods_except_system
+
+    recovered_loop = rpc_server_deps["agent_loop"]
+    build = MagicMock(
+        side_effect=[
+            InternalError(
+                detail="No API key configured",
+                data={"reason": "tui_init_crash", "exception_message": "No API key configured"},
+            ),
+            recovered_loop,
+        ]
+    )
+    monkeypatch.setattr("raven.cli.tui_commands._build_tui_agent_loop", build)
+
+    await _run_until_done_with_immediate_proc_done(monkeypatch, rpc_server_deps)
+
+    runtime_factory = register_aligned_methods_except_system.call_args.kwargs["turn_runtime_factory"]
+    scheduler, turn_ids, build_error = await runtime_factory()
+
+    assert scheduler is not None
+    assert turn_ids == {}
+    assert build_error is None
+    assert build.call_count == 2
+
+
 async def test_rpc_runner_calls_backend_stop_on_exit(rpc_server_deps, monkeypatch) -> None:
     """``_run_rpc_server_until_done`` must await ``backend.stop()`` in the finally
     block so the embedded index lock is released on normal exit."""

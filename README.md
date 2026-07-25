@@ -348,7 +348,7 @@ official endorsement unless explicitly approved by EverMind.
 | Sandbox usage and debugging | [docs/sandbox/usage.md](docs/sandbox/usage.md) |
 | Proactivity design | [docs/Proactivity-Plan.md](docs/Proactivity-Plan.md) |
 | Benchmark self-evolution | [raven/evolver/README.md](raven/evolver/README.md) |
-| Record the Codex + Raven GTM demo | [docs/gtm-investor-demo.md](docs/gtm-investor-demo.md) |
+| Operate a durable Raven Mission | [docs/mission-operations.md](docs/mission-operations.md) |
 | Detailed design notes | [docs/README.md](docs/README.md) |
 
 <br>

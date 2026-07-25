@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from raven.providers.litellm_provider import _ANTHROPIC_EXTRA_KEYS, LiteLLMProvider
+from raven.providers.litellm_provider import _ANTHROPIC_EXTRA_KEYS, LiteLLMProvider, litellm
 
 
 def _make_provider(provider_name: str, extra_headers: dict | None = None) -> LiteLLMProvider:
@@ -38,6 +38,14 @@ def test_non_openrouter_provider_has_no_attribution():
     assert "X-OpenRouter-Title" not in provider.extra_headers
     assert "HTTP-Referer" not in provider.extra_headers
     assert "X-OpenRouter-Categories" not in provider.extra_headers
+
+
+def test_provider_disables_ambient_aiohttp_proxy(monkeypatch):
+    monkeypatch.setattr(litellm, "disable_aiohttp_trust_env", False)
+    with patch("raven.providers.litellm_provider.LiteLLMProvider._setup_env"):
+        LiteLLMProvider(api_key="sk-test", provider_name="openrouter")
+
+    assert litellm.disable_aiohttp_trust_env is True
 
 
 # --- anthropic wire-format branch of _extra_msg_keys (keyless, no live call) ---

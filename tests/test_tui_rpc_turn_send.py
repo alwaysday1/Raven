@@ -149,6 +149,28 @@ async def test_turn_send_without_scheduler_emits_model_not_available() -> None:
     assert emitter.emitted[-1][1]["payload"]["code"] == -32008
 
 
+async def test_turn_send_recovers_scheduler_from_runtime_factory() -> None:
+    scheduler = FakeScheduler()
+    turn_ids: dict[str, str] = {}
+    emitter = FakeEmitter()
+
+    async def _runtime_factory():
+        return scheduler, turn_ids, None
+
+    result = await turn_send(
+        {"session_key": "web:default", "content": "hello"},
+        emitter=emitter,
+        scheduler=None,
+        build_error=RpcError("stale startup error"),
+        runtime_factory=_runtime_factory,
+    )
+
+    assert result["accepted"] is True
+    assert len(scheduler.submitted) == 1
+    assert turn_ids["web:default"] == result["turn_id"]
+    assert emitter.types() == ["message.start"]
+
+
 async def test_turn_send_when_submit_rejected_surfaces_turn_failed() -> None:
     # Server draining: submit raises → message.start + turn_failed error, no bind.
     from raven.spine.scheduler import SchedulerDrainingError

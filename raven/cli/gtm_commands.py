@@ -14,7 +14,7 @@ from raven.gtm.demo import GtmDemoRunner
 from raven.gtm.models import HostIdentity
 from raven.gtm.service import GtmMissionService
 
-gtm_app = typer.Typer(help="Manage persistent GTM missions led by Codex or Claude Code.", no_args_is_help=True)
+gtm_app = typer.Typer(help="Manage persistent Raven missions and optional host handoffs.", no_args_is_help=True)
 console = Console()
 
 
@@ -92,7 +92,7 @@ def create_demo(json_output: bool = typer.Option(False, "--json")) -> None:
     if json_output:
         _print_json(mission.model_dump(mode="json"))
         return
-    console.print(f"[green]Investor demo created[/green] {mission.id}")
+    console.print(f"[green]Local sample created[/green] {mission.id}")
     console.print(f"Open Raven Web, then advance with: raven gtm advance {mission.id}")
 
 

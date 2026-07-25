@@ -46,7 +46,7 @@ class WebSearchTool(Tool):
         try:
             n = min(max(count or self.max_results, 1), 10)
             logger.debug("WebSearch: {}", "proxy enabled" if self.proxy else "direct connection")
-            async with httpx.AsyncClient(proxy=self.proxy) as client:
+            async with httpx.AsyncClient(proxy=self.proxy, trust_env=False) as client:
                 r = await client.post(
                     "https://google.serper.dev/search",
                     json={"q": query, "num": n},
@@ -125,7 +125,7 @@ class WebFetchTool(Tool):
             headers = {"Accept": "text/plain"}
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
-            async with httpx.AsyncClient(timeout=30.0, proxy=self.proxy) as client:
+            async with httpx.AsyncClient(timeout=30.0, proxy=self.proxy, trust_env=False) as client:
                 r = await client.get(f"https://r.jina.ai/{url}", headers=headers)
                 r.raise_for_status()
 

@@ -43,7 +43,7 @@ from raven.tui_rpc.methods.skill import register_skill_methods
 from raven.tui_rpc.methods.slash_routing import register_slash_routing_methods
 from raven.tui_rpc.methods.system import register_system_methods
 from raven.tui_rpc.methods.terminal import register_terminal_methods
-from raven.tui_rpc.methods.turn import register_turn_methods
+from raven.tui_rpc.methods.turn import TurnRuntimeFactory, register_turn_methods
 
 if TYPE_CHECKING:
     from raven.spine.scheduler import Scheduler
@@ -65,6 +65,7 @@ def register_aligned_methods(
     scheduler: "Scheduler | None" = None,
     turn_ids: "dict[str, str] | None" = None,
     build_error: "RpcError | None" = None,
+    turn_runtime_factory: "TurnRuntimeFactory | None" = None,
 ) -> None:
     """Register every aligned RPC handler on a dispatcher.
 
@@ -89,6 +90,7 @@ def register_aligned_methods(
         scheduler=scheduler,
         turn_ids=turn_ids,
         build_error=build_error,
+        turn_runtime_factory=turn_runtime_factory,
     )
 
 
@@ -102,6 +104,7 @@ def register_aligned_methods_except_system(
     scheduler: "Scheduler | None" = None,
     turn_ids: "dict[str, str] | None" = None,
     build_error: "RpcError | None" = None,
+    turn_runtime_factory: "TurnRuntimeFactory | None" = None,
 ) -> None:
     """Register every aligned RPC handler EXCEPT system.* on a dispatcher.
 
@@ -137,7 +140,7 @@ def register_aligned_methods_except_system(
     register_slash_routing_methods(dispatcher, confirm_broker=confirm_broker)
     # skill.install — Skill Hub bundle install into the workspace skill tree.
     register_skill_methods(dispatcher)
-    register_gtm_methods(dispatcher)
+    register_gtm_methods(dispatcher, agent_loop_factory=agent_loop_factory)
     # turn.{send,subscribe,unsubscribe,cancel}. The handlers
     # need a SubscriptionEmitter to push streaming events; when the caller
     # has not built one (demo runner / production path pre-wire) we skip
@@ -151,6 +154,7 @@ def register_aligned_methods_except_system(
             scheduler=scheduler,
             turn_ids=turn_ids,
             build_error=build_error,
+            runtime_factory=turn_runtime_factory,
         )
     # confirm.respond — needs a ConfirmBroker to resolve the pending
     # confirm future. Gated like turn.*: when no broker is supplied (demo

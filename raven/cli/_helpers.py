@@ -158,6 +158,7 @@ def make_lazy_provider(config: Config):
             reasoning_effort=defaults.reasoning_effort,
             timeout=defaults.llm_call_timeout,
         ),
+        provider_name=defaults.provider,
     )
     provider.prewarm()
     return provider

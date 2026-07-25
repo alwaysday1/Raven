@@ -114,6 +114,50 @@ class GtmMissionService:
 
         return self.store.mutate(mission_id, apply)
 
+    def configure_worker_runtime(self, mission_id: str, worker_id: str, *, model: str, provider: str) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            worker = next((item for item in mission.workers if item.id == worker_id), None)
+            if worker is None:
+                raise MissionNotFoundError(worker_id)
+            worker.model = model
+            worker.provider = provider
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def prepare_mission_retry(self, mission_id: str) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            for worker in mission.workers:
+                if worker.status == "completed":
+                    continue
+                mission.usage.input_tokens -= worker.usage.input_tokens
+                mission.usage.output_tokens -= worker.usage.output_tokens
+                mission.usage.cost_usd -= worker.usage.cost_usd
+                worker.status = "queued"
+                worker.summary = None
+                worker.usage = UsageTotals()
+                worker.started_at = None
+                worker.completed_at = None
+            mission.status = "active"
+            mission.events.append(
+                MissionEvent(
+                    type="mission.resumed",
+                    actor="raven",
+                    message="Raven resumed the mission from its last durable artifact.",
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def set_mission_status(self, mission_id: str, status: str, *, message: str) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.status = status
+            mission.events.append(MissionEvent(type=f"mission.{status}", actor="raven", message=message))
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
     def add_artifact(self, mission_id: str, artifact: Artifact) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
             mission.artifacts.append(artifact)

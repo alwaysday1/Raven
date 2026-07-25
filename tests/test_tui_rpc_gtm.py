@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from raven.gtm.activity import GtmMissionActivityReader
+from raven.gtm.evidence import GtmEvidenceStore
 from raven.gtm.service import GtmMissionService
 from raven.gtm.store import GtmMissionStore
 from raven.tui_rpc.errors import ConfigValidationError
 from raven.tui_rpc.methods.gtm import (
+    gtm_activity_list,
+    gtm_create,
     gtm_demo_advance,
     gtm_demo_create,
+    gtm_evidence_get,
+    gtm_evidence_list,
     gtm_get,
     gtm_list,
+    gtm_templates,
 )
 
 
@@ -52,3 +60,101 @@ async def test_gtm_rpc_rejects_invalid_params(service: GtmMissionService) -> Non
 
     with pytest.raises(ConfigValidationError):
         await gtm_demo_advance({"mission_id": "missing", "steps": 0}, service=service)
+
+
+async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(service: GtmMissionService) -> None:
+    templates = await gtm_templates({})
+    created = await gtm_create(
+        {
+            "title": "Promote Raven",
+            "objective": "Build and execute a launch plan.",
+            "template_id": "gtm",
+        },
+        service=service,
+    )
+
+    assert {item["id"] for item in templates["templates"]} == {"gtm", "ai_science", "research"}
+    assert created["mission"]["leader"]["platform"] == "raven"
+    assert len(created["mission"]["workers"]) == 5
+    assert created["mission"]["metadata"]["worker_timeout_seconds"] == 180
+    assert created["mission"]["metadata"]["max_tool_iterations"] == 5
+
+
+async def test_gtm_rpc_rejects_invalid_worker_timeout(service: GtmMissionService) -> None:
+    with pytest.raises(ConfigValidationError, match="worker_timeout_seconds"):
+        await gtm_create(
+            {
+                "title": "Promote Raven",
+                "objective": "Build and execute a launch plan.",
+                "template_id": "gtm",
+                "worker_timeout_seconds": 0,
+            },
+            service=service,
+        )
+
+
+async def test_gtm_rpc_rejects_invalid_tool_iteration_budget(service: GtmMissionService) -> None:
+    with pytest.raises(ConfigValidationError, match="max_tool_iterations"):
+        await gtm_create(
+            {
+                "title": "Promote Raven",
+                "objective": "Build and execute a launch plan.",
+                "template_id": "gtm",
+                "max_tool_iterations": 0,
+            },
+            service=service,
+        )
+
+
+async def test_gtm_rpc_reads_local_evidence_screenshots(tmp_path: Path) -> None:
+    evidence_root = tmp_path / "evidence"
+    evidence_root.mkdir()
+    (evidence_root / "proof.png").write_bytes(b"proof")
+    (evidence_root / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "screenshots": [
+                    {
+                        "id": "proof",
+                        "title": "Mission proof",
+                        "caption": "A real Raven Web state.",
+                        "scenario": "execution",
+                        "filename": "proof.png",
+                        "mission_id": "mission_123",
+                        "source_url": "http://127.0.0.1:30154/gtm",
+                        "captured_at": "2026-07-25T12:00:00+00:00",
+                        "order": 1,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = GtmEvidenceStore(evidence_root)
+
+    listed = await gtm_evidence_list({}, store=store)
+    asset = await gtm_evidence_get({"evidence_id": "proof"}, store=store)
+
+    assert listed["screenshots"][0]["mission_id"] == "mission_123"
+    assert asset["content_type"] == "image/png"
+    assert asset["data_base64"] == "cHJvb2Y="
+
+
+async def test_gtm_rpc_reads_sanitized_mission_activity(service: GtmMissionService, tmp_path: Path) -> None:
+    created = await gtm_create(
+        {
+            "title": "Promote Raven",
+            "objective": "Build a launch plan.",
+            "template_id": "gtm",
+        },
+        service=service,
+    )
+
+    result = await gtm_activity_list(
+        {"mission_id": created["mission"]["id"]},
+        service=service,
+        reader=GtmMissionActivityReader(tmp_path / "workspace"),
+    )
+
+    assert result == {"activity": []}

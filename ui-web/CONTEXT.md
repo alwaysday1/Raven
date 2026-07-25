@@ -23,10 +23,17 @@ button opens one single-purpose dialog: model/provider configuration (switch mod
 save or clear provider keys), the Skill Hub browser, or the Channel table.
 
 **Mission Control**:
-The `/gtm` Web surface for observing and advancing a GTM Mission. It visualizes the Host
-Agent, heterogeneous Worker Runs, Artifact graph, token and cost totals, Evaluation results,
-Evolution Proposals, and Host Handoffs. All reads and writes go through `gtm.*` TUI-RPC
-methods and the shared Runtime Mission ledger.
+The `/gtm` Web surface for observing a Mission. It visualizes the current leader,
+heterogeneous Worker Runs, Artifact graph, token and cost totals, Evaluation results,
+Evolution Proposals, and Host Handoffs. `/gtm/new` creates and starts a Raven-led Mission,
+`/gtm/guide` provides bilingual operating instructions, and `/gtm/architecture` explains the
+cross-domain design in Chinese. The architecture page also reads local screenshot evidence through
+TUI-RPC so real Web states can be shown without committing binary assets. External Host Agents can
+continue the same ledger through MCP.
+
+**Mission Activity**:
+The sanitized tool-outcome feed shown for a Mission. Web reads it through
+`gtm.activity.list`; it never reads Worker JSONL files or Runtime paths directly.
 
 **Skill Hub**:
 The evermind skill catalog at `skillhub.evermind.ai`. The Web browses it through the
@@ -44,6 +51,9 @@ _Avoid_: calling it the Spine — it carries already-adapted Turn Events, not Ru
 - Browser code calls only same-origin `/api/*` routes.
 - Server routes use TUI-RPC for Session, Turn, and GTM Mission operations. The only external call is
   the read-only Skill Hub search proxy.
+- GTM screenshot evidence is stored outside Git under the Runtime data directory. The Web receives
+  its manifest and image bytes through `gtm.evidence.*` TUI-RPC methods rather than reading the
+  Runtime filesystem directly.
 - Workspace previews are read-only, restricted to the launch directory, and limited to
   text files no larger than 1 MiB. Secret and generated directories are excluded.
 - The server binds to loopback only; Raven Web has no remote-access authentication model.

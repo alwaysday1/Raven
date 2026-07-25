@@ -1269,6 +1269,8 @@ class AgentLoop:
         messages: list[dict],
         tools: list[dict] | None,
         model: str | None,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
         on_token_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMResponse:
@@ -1301,7 +1303,12 @@ class AgentLoop:
         # of hanging or leaking the connection. The stream path has no retry
         # (see docstring), so the error surfaces as the turn's response.
         try:
-            async with aclosing(self.provider.chat_stream(messages=messages, tools=tools, model=model)) as stream:
+            stream_kwargs: dict[str, Any] = {"messages": messages, "tools": tools, "model": model}
+            if max_tokens is not None:
+                stream_kwargs["max_tokens"] = max_tokens
+            if reasoning_effort is not None:
+                stream_kwargs["reasoning_effort"] = reasoning_effort
+            async with aclosing(self.provider.chat_stream(**stream_kwargs)) as stream:
                 async for delta in stream:
                     reasoning_delta = getattr(delta, "reasoning_content", None)
                     if reasoning_delta:
@@ -1370,6 +1377,7 @@ class AgentLoop:
         messages: list[dict],
         model: str | None,
         fallback_models: list[str] | None,
+        iteration_limit: int,
         on_token_delta: Callable[[str], Awaitable[None]] | None = None,
         on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
@@ -1412,7 +1420,7 @@ class AgentLoop:
             )
         except Exception as exc:
             logger.warning("Max-iter synthesis call failed: {}", exc)
-        fallback = _MAX_ITER_STATIC_FALLBACK.format(n=self.max_iterations)
+        fallback = _MAX_ITER_STATIC_FALLBACK.format(n=iteration_limit)
         # The streamed-success path already delivered its text through
         # ``on_token_delta``; this fallback did not. Push it through the stream
         # too, or the run_turn boundary — which suppresses the closing ``Text``
@@ -1434,6 +1442,10 @@ class AgentLoop:
         on_tool_event: Callable[[str, dict], Awaitable[None]] | None = None,
         usage_sink: dict[str, Any] | None = None,
         drain: Drain | None = None,
+        max_iterations: int | None = None,
+        tools_enabled: bool = True,
+        max_output_tokens: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> tuple[str | None, list[str], list[dict], TurnOutcome]:
         """Run the agent iteration loop.
 
@@ -1451,6 +1463,7 @@ class AgentLoop:
         tools_used: list[str] = []
         session_key = extraction_session_id or ""
         effective_model = model or self.model
+        iteration_limit = max(1, max_iterations) if max_iterations is not None else self.max_iterations
 
         # Bug2 / decision B — track whether the turn was a normal exit or a
         # max-iter interruption. ``status`` is the only piece read downstream
@@ -1473,12 +1486,12 @@ class AgentLoop:
         prefill_retries = 0
         empty_retries = 0
 
-        while iteration < self.max_iterations:
+        while iteration < iteration_limit:
             iteration += 1
             logger.info(
                 "Iteration {}/{} model={}",
                 iteration,
-                self.max_iterations,
+                iteration_limit,
                 effective_model,
             )
 
@@ -1496,7 +1509,7 @@ class AgentLoop:
                         messages.append({"role": "user", "content": inj_text})
                         logger.info("inject: merged a mid-turn user message")
 
-            tool_defs = self.tools.get_definitions()
+            tool_defs = self.tools.get_definitions() if tools_enabled else None
 
             # TokenWise before-hook: strategies may rewrite messages, tools,
             # or model (e.g. CacheOptimizer marks cache_control blocks).
@@ -1510,15 +1523,24 @@ class AgentLoop:
                     messages=call_messages,
                     tools=call_tools,
                     model=call_model,
+                    max_tokens=max_output_tokens,
+                    reasoning_effort=reasoning_effort,
                     on_token_delta=on_token_delta,
                     on_reasoning_delta=on_reasoning_delta,
                 )
             else:
+                call_kwargs: dict[str, Any] = {
+                    "messages": call_messages,
+                    "tools": call_tools,
+                    "model": call_model,
+                    "fallback_models": fallback_models,
+                }
+                if max_output_tokens is not None:
+                    call_kwargs["max_tokens"] = max_output_tokens
+                if reasoning_effort is not None:
+                    call_kwargs["reasoning_effort"] = reasoning_effort
                 response = await self.provider.chat_with_retry(
-                    messages=call_messages,
-                    tools=call_tools,
-                    model=call_model,
-                    fallback_models=fallback_models,
+                    **call_kwargs,
                 )
             # TokenWise after-hook: strategies observe the response for
             # usage tracking, budget enforcement, etc. Errors are swallowed.
@@ -1729,8 +1751,8 @@ class AgentLoop:
                 final_content = clean
                 break
 
-        if final_content is None and iteration >= self.max_iterations:
-            logger.warning("Max iterations ({}) reached; synthesizing final answer", self.max_iterations)
+        if final_content is None and iteration >= iteration_limit:
+            logger.warning("Max iterations ({}) reached; synthesizing final answer", iteration_limit)
             # Exhaustion is two orthogonal facts, not an either/or:
             #   1. The turn did NOT complete — tag it ``interrupted`` so the
             #      shadow-git checkpoint commit is labelled and the next turn's
@@ -1745,6 +1767,7 @@ class AgentLoop:
                 messages,
                 effective_model,
                 fallback_models,
+                iteration_limit,
                 on_token_delta=on_token_delta,
                 on_reasoning_delta=on_reasoning_delta,
             )
@@ -1874,6 +1897,10 @@ class AgentLoop:
         usage_sink: dict[str, Any] | None = None,
         origin: Origin | None = None,
         drain: Drain | None = None,
+        max_iterations: int | None = None,
+        tools_enabled: bool = True,
+        max_output_tokens: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> tuple[str | None, list[str]] | None:
         """Process a single turn request and return its reply.
 
@@ -2110,6 +2137,10 @@ class AgentLoop:
             on_tool_event=on_tool_event,
             usage_sink=usage_sink,
             drain=drain,
+            max_iterations=max_iterations,
+            tools_enabled=tools_enabled,
+            max_output_tokens=max_output_tokens,
+            reasoning_effort=reasoning_effort,
         )
         self._stash_recovery(key, outcome)
 
@@ -2245,6 +2276,10 @@ class AgentLoop:
         inline_tool_stream: bool = False,
         usage_sink: dict[str, Any] | None = None,
         text_sink: dict[str, Any] | None = None,
+        max_iterations: int | None = None,
+        tools_enabled: bool = True,
+        max_output_tokens: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> TurnOutcome:
         """Spine-native turn entry: consume a TurnRequest, fan the agent's output
         onto the single ``emit``, return a TurnOutcome. Collapses the legacy
@@ -2441,6 +2476,10 @@ class AgentLoop:
                 usage_sink=usage_sink,
                 origin=req.origin,
                 drain=drain,
+                max_iterations=max_iterations,
+                tools_enabled=tools_enabled,
+                max_output_tokens=max_output_tokens,
+                reasoning_effort=reasoning_effort,
             )
         except Exception:
             await self.close_executor()

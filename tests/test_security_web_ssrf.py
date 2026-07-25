@@ -51,3 +51,36 @@ async def test_rejects_non_http_scheme(monkeypatch):
     out = await WebFetchTool().execute(url="file:///etc/passwd")
     parsed = json.loads(out)
     assert "validation failed" in parsed["error"]
+
+
+async def test_direct_fetch_does_not_inherit_system_proxy(monkeypatch):
+    _resolve_to(monkeypatch, "93.184.216.34")
+    captured = {}
+
+    class Response:
+        status_code = 200
+        text = "fetched"
+
+        def raise_for_status(self):
+            return None
+
+    class Client:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, *_args, **_kwargs):
+            return Response()
+
+    monkeypatch.setattr("httpx.AsyncClient", Client)
+
+    out = await WebFetchTool().execute(url="https://example.com")
+
+    assert json.loads(out)["status"] == 200
+    assert captured["proxy"] is None
+    assert captured["trust_env"] is False

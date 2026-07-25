@@ -42,7 +42,21 @@ def test_construction_and_config_reads_do_not_build() -> None:
     assert calls == []  # constructing did not call the factory
     assert lp.get_default_model() == "cfg-model"  # from config, not the built provider
     assert lp.generation.temperature == 0.5  # from config
+    assert lp.provider_name == "runtime"
     assert calls == []  # neither read triggered a build
+
+
+def test_provider_name_is_available_without_building() -> None:
+    calls: list = []
+    lp = LazyProvider(
+        lambda: calls.append(1) or _FakeProvider(),
+        default_model="cfg-model",
+        generation=GenerationSettings(),
+        provider_name="openrouter",
+    )
+
+    assert lp.provider_name == "openrouter"
+    assert calls == []
 
 
 def test_first_chat_builds_and_memoizes() -> None:

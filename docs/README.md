@@ -17,4 +17,4 @@ need to understand the internal architecture or extend a subsystem.
 - `Proactivity-*.md` - planning, implementation, and cost notes for proactive
   behavior.
 - `skill-hub-integration-design.md` - Skill Hub integration design.
-- `gtm-investor-demo.md` - Codex-led, Raven-persisted investor demo and recording runbook.
+- `mission-operations.md` - Step-by-step operations for Raven-led and externally continued Missions.

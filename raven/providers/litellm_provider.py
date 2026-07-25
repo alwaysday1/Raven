@@ -102,6 +102,7 @@ class LiteLLMProvider(LLMProvider):
 
         # Drop unsupported parameters for providers (e.g., gpt-5 rejects some params)
         litellm.drop_params = True
+        litellm.disable_aiohttp_trust_env = True
 
     def _setup_env(self, api_key: str, api_base: str | None, model: str) -> None:
         """Set environment variables based on detected provider."""

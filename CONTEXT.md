@@ -175,26 +175,40 @@ _Avoid_: using "CLI" for the interactive REPL (retiring)
 **Routing Tag**:
 The `channel` field on a `TurnRequest`; names the recipient — a Channel, the TUI, or Web.
 
-### GTM Organization
+### Mission Organization
 
-**GTM Mission** (`gtm/`):
-A durable go-to-market objective led by an external Host Agent and persisted by Raven. It
-owns the Worker Runs, Artifacts, usage, Evaluations, Evolution Proposals, and Host Handoffs
-needed to resume the same organization after the original host session ends.
+**Mission** (`gtm/`):
+A durable objective led by Raven or an external Host Agent. It owns the Worker Runs,
+Artifacts, usage, Evaluations, Evolution Proposals, and Host Handoffs needed to resume the
+same organization after the original leader session ends. Go to market, AI for Science, and
+General research are Mission Templates, not separate execution systems.
 _Avoid_: conflating with a Session — a Mission can outlive and move across Sessions and hosts.
 
+**Mission Template** (`gtm/templates.py`):
+A reusable organization definition containing Worker roles, Task Capsules, model tiers,
+Artifact kinds, and the capability evaluated after execution.
+
+**Raven Leader** (`gtm/runner.py`):
+The standalone Mission leader that executes Worker Runs through the Runtime Agent Loop.
+Codex and Claude Code are optional Host Agents that can create or take over the same Mission.
+
 **Host Agent**:
-The primary agent that understands the user's goal and leads a GTM Mission, such as Codex
-or Claude Code. Raven persists and evaluates the organization without replacing its leader.
+An external agent that understands the user's goal and can lead or continue a Mission, such
+as Codex or Claude Code. It is optional because Raven can operate as the Raven Leader.
 
 **Worker Run**:
-One delegated specialist execution inside a GTM Mission. It records role, task, model tier,
+One delegated specialist execution inside a Mission. It records role, task, model tier,
 provider, status, result summary, token usage, and cost so heterogeneous delegation remains
 auditable across Host Agents.
 
-**GTM Artifact**:
+**Artifact**:
 A durable, evidence-linked output produced by a Worker Run or Host Agent, such as a market
 signal report, positioning brief, advisor memo, or campaign kit.
+
+**Mission Activity** (`gtm/activity.py`):
+A read-only, sanitized projection of Worker session records that exposes tool outcomes and
+verified local file writes without returning raw prompts, model reasoning, or tool payloads.
+It supports operational review but does not replace the authoritative Worker session record.
 
 **Evolution Proposal**:
 A versioned capability change derived from Mission evidence. It moves through explicit

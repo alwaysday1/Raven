@@ -40,7 +40,7 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                     "objective": "Prove the digital organization survives its Codex session.",
                     "leader_platform": "codex",
                     "leader_label": "Codex",
-                    "session_ref": "codex:investor-demo",
+                    "session_ref": "codex:mission-continuity",
                 },
             )
             worker = await call(
@@ -97,7 +97,7 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                     "findings": ["The durable-organization narrative is clearer."],
                     "score_before": 0.55,
                     "score_after": 0.84,
-                    "metrics": {"investor_clarity": 0.9},
+                    "metrics": {"positioning_clarity": 0.9},
                 },
             )
             evolution = await call(
@@ -105,7 +105,7 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                 "raven_gtm_propose_evolution",
                 {
                     "mission_id": mission["id"],
-                    "capability": "investor_positioning",
+                    "capability": "market_positioning",
                     "from_version": "v1",
                     "to_version": "v2",
                     "hypothesis": "Lead with durable organizational continuity.",
@@ -141,14 +141,14 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                     "to_platform": "claude_code",
                     "to_label": "Claude Code",
                     "reason": "Resume the same durable organization in another host.",
-                    "session_ref": "claude:investor-demo",
+                    "session_ref": "claude:mission-continuity",
                 },
             )
             listed = await session.call_tool("raven_gtm_list_missions", {})
 
     assert listed.isError is not True
     assert handed_off["leader"]["platform"] == "claude_code"
-    assert handed_off["capabilities"]["investor_positioning"] == "v2"
+    assert handed_off["capabilities"]["market_positioning"] == "v2"
     assert handed_off["usage"]["input_tokens"] == 1200
     assert handed_off["artifacts"][0]["kind"] == "positioning_brief"
     assert handed_off["evaluations"][0]["score_after"] == 0.84

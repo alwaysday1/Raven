@@ -24,10 +24,12 @@ class LazyProvider(LLMProvider):
         factory: Callable[[], LLMProvider],
         default_model: str,
         generation: GenerationSettings,
+        provider_name: str = "runtime",
     ):
         super().__init__()
         self._factory = factory
         self._default_model = default_model
+        self.provider_name = provider_name
         self.generation = generation
         self._provider: LLMProvider | None = None
         self._lock = threading.Lock()

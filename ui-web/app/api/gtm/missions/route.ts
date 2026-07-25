@@ -14,9 +14,10 @@ export async function GET() {
   }
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
-    const result = await ravenRpc<{ mission: GtmMission }>("gtm.demo.create");
+    const payload = await request.json();
+    const result = await ravenRpc<{ mission: GtmMission }>("gtm.create", payload);
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
     return errorResponse(error);

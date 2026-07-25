@@ -219,13 +219,13 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
         return mission_service.get_mission(mission_id).model_dump(mode="json")
 
     @server.tool()
-    def raven_gtm_create_investor_demo() -> dict[str, Any]:
-        """Create the deterministic Promote Raven fallback demo."""
+    def raven_gtm_create_sample_mission() -> dict[str, Any]:
+        """Create the deterministic Promote Raven local sample."""
         return demo.create().model_dump(mode="json")
 
     @server.tool()
-    def raven_gtm_advance_investor_demo(mission_id: str) -> dict[str, Any]:
-        """Advance the deterministic investor demo by one visible stage."""
+    def raven_gtm_advance_sample_mission(mission_id: str) -> dict[str, Any]:
+        """Advance the deterministic local sample by one visible stage."""
         return demo.advance(mission_id).model_dump(mode="json")
 
     return server

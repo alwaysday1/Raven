@@ -7,7 +7,7 @@ from raven.gtm.service import GtmMissionService
 from raven.gtm.store import GtmMissionStore
 
 
-def test_investor_demo_reaches_evolution_and_cross_host_handoff(tmp_path: Path):
+def test_gtm_workflow_reaches_evolution_and_cross_host_handoff(tmp_path: Path):
     service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
     runner = GtmDemoRunner(service)
     mission = runner.create()
@@ -24,7 +24,7 @@ def test_investor_demo_reaches_evolution_and_cross_host_handoff(tmp_path: Path):
     assert mission.evaluations[-1].score_after == 0.86
     assert mission.evolutions[-1].status == "promoted"
     assert mission.evolutions[-1].benchmark_delta == 0.28
-    assert mission.capabilities["investor_positioning"] == "v2"
+    assert mission.capabilities["market_positioning"] == "v2"
     assert mission.usage.input_tokens > 0
     assert any(event.type == "demo.completed" for event in mission.events)
 
