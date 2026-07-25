@@ -33,6 +33,7 @@ from raven.tui_rpc.methods.cli_dispatch import register_cli_methods
 from raven.tui_rpc.methods.commands import register_commands_methods
 from raven.tui_rpc.methods.config import register_config_methods
 from raven.tui_rpc.methods.confirm import register_confirm_methods
+from raven.tui_rpc.methods.gtm import register_gtm_methods
 from raven.tui_rpc.methods.model import register_model_methods
 from raven.tui_rpc.methods.question import register_question_methods
 from raven.tui_rpc.methods.reload import register_reload_methods
@@ -136,6 +137,7 @@ def register_aligned_methods_except_system(
     register_slash_routing_methods(dispatcher, confirm_broker=confirm_broker)
     # skill.install — Skill Hub bundle install into the workspace skill tree.
     register_skill_methods(dispatcher)
+    register_gtm_methods(dispatcher)
     # turn.{send,subscribe,unsubscribe,cancel}. The handlers
     # need a SubscriptionEmitter to push streaming events; when the caller
     # has not built one (demo runner / production path pre-wire) we skip
@@ -180,5 +182,6 @@ __all__ = [
     "register_slash_routing_methods",
     "register_turn_methods",
     "register_confirm_methods",
+    "register_gtm_methods",
     "register_question_methods",
 ]

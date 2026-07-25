@@ -22,9 +22,11 @@ import {
   Sun,
   Trash2,
   Volume2,
+  Workflow,
   Wrench,
   X
 } from "lucide-react";
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { FileWorkbench } from "./FileWorkbench";
@@ -406,6 +408,7 @@ export function RavenWebApp() {
         </nav>
         {workspace ? <WorkspaceExplorer initialDirectory={workspace} onOpenFile={(path) => void openWorkspaceFile(path)} /> : <section className="explorer-pane"><div className="explorer-header"><span>Explorer</span></div><div className="explorer-tree"><p>Loading files...</p></div></section>}
         <nav className="sidebar-footer" aria-label="Raven configuration">
+          <Link href="/gtm"><Workflow size={16} /> Missions</Link>
           <button onClick={() => openSystemModal("models")} type="button"><Boxes size={16} /> Models</button>
           <button onClick={() => openSystemModal("skills")} type="button"><Sparkles size={16} /> Skills</button>
           <button onClick={() => openSystemModal("plugins")} type="button"><Wrench size={16} /> Plugins</button>

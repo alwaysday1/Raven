@@ -1,0 +1,141 @@
+"""Persistent contracts for host-led GTM missions."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex[:12]}"
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+HostPlatform = Literal["codex", "claude_code", "raven"]
+MissionStatus = Literal["draft", "active", "paused", "completed", "failed"]
+WorkerStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+EvolutionStatus = Literal["proposed", "validated", "canary", "promoted", "rejected", "rolled_back"]
+
+
+class HostIdentity(StrictModel):
+    platform: HostPlatform
+    label: str
+    session_ref: str | None = None
+
+
+class HostHandoff(StrictModel):
+    from_host: HostIdentity
+    to_host: HostIdentity
+    reason: str
+    at: str = Field(default_factory=utc_now)
+
+
+class UsageTotals(StrictModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+
+
+class WorkerRun(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("worker"))
+    role: str
+    label: str
+    task: str
+    model_tier: Literal["fast", "balanced", "premium", "judge", "local"]
+    model: str
+    provider: str
+    status: WorkerStatus = "queued"
+    summary: str | None = None
+    usage: UsageTotals = Field(default_factory=UsageTotals)
+    created_at: str = Field(default_factory=utc_now)
+    started_at: str | None = None
+    completed_at: str | None = None
+
+
+class Artifact(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("artifact"))
+    kind: str
+    title: str
+    summary: str
+    content: str
+    producer_worker_id: str | None = None
+    evidence: list[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=utc_now)
+
+
+class EvaluationResult(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("eval"))
+    evaluator: str
+    verdict: Literal["pass", "improve", "fail"]
+    score_before: float | None = None
+    score_after: float | None = None
+    findings: list[str] = Field(default_factory=list)
+    metrics: dict[str, float] = Field(default_factory=dict)
+    created_at: str = Field(default_factory=utc_now)
+
+
+class EvolutionProposal(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("evolution"))
+    capability: str
+    from_version: str
+    to_version: str
+    hypothesis: str
+    evidence: list[str] = Field(default_factory=list)
+    status: EvolutionStatus = "proposed"
+    benchmark_delta: float | None = None
+    created_at: str = Field(default_factory=utc_now)
+    updated_at: str = Field(default_factory=utc_now)
+
+
+class MissionEvent(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("event"))
+    type: str
+    actor: str
+    message: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    at: str = Field(default_factory=utc_now)
+
+
+class GtmMission(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("mission"))
+    title: str
+    objective: str
+    brand: str
+    status: MissionStatus = "active"
+    leader: HostIdentity
+    workers: list[WorkerRun] = Field(default_factory=list)
+    artifacts: list[Artifact] = Field(default_factory=list)
+    evaluations: list[EvaluationResult] = Field(default_factory=list)
+    evolutions: list[EvolutionProposal] = Field(default_factory=list)
+    capabilities: dict[str, str] = Field(default_factory=dict)
+    handoffs: list[HostHandoff] = Field(default_factory=list)
+    events: list[MissionEvent] = Field(default_factory=list)
+    usage: UsageTotals = Field(default_factory=UsageTotals)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: str = Field(default_factory=utc_now)
+    updated_at: str = Field(default_factory=utc_now)
+
+
+__all__ = [
+    "Artifact",
+    "EvaluationResult",
+    "EvolutionProposal",
+    "GtmMission",
+    "HostHandoff",
+    "HostIdentity",
+    "MissionEvent",
+    "UsageTotals",
+    "WorkerRun",
+    "new_id",
+    "utc_now",
+]

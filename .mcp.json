@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "raven-gtm": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "raven", "gtm", "mcp"]
+    }
+  }
+}

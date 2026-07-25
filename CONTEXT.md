@@ -175,6 +175,38 @@ _Avoid_: using "CLI" for the interactive REPL (retiring)
 **Routing Tag**:
 The `channel` field on a `TurnRequest`; names the recipient — a Channel, the TUI, or Web.
 
+### GTM Organization
+
+**GTM Mission** (`gtm/`):
+A durable go-to-market objective led by an external Host Agent and persisted by Raven. It
+owns the Worker Runs, Artifacts, usage, Evaluations, Evolution Proposals, and Host Handoffs
+needed to resume the same organization after the original host session ends.
+_Avoid_: conflating with a Session — a Mission can outlive and move across Sessions and hosts.
+
+**Host Agent**:
+The primary agent that understands the user's goal and leads a GTM Mission, such as Codex
+or Claude Code. Raven persists and evaluates the organization without replacing its leader.
+
+**Worker Run**:
+One delegated specialist execution inside a GTM Mission. It records role, task, model tier,
+provider, status, result summary, token usage, and cost so heterogeneous delegation remains
+auditable across Host Agents.
+
+**GTM Artifact**:
+A durable, evidence-linked output produced by a Worker Run or Host Agent, such as a market
+signal report, positioning brief, advisor memo, or campaign kit.
+
+**Evolution Proposal**:
+A versioned capability change derived from Mission evidence. It moves through explicit
+validation states and only becomes reusable organizational capability after promotion.
+The promoted version is written into the Mission's capability registry and survives Host
+Handoffs; rollback restores the prior version.
+_Avoid_: conflating GTM capability evolution with the benchmark-driven Runtime Evolver.
+
+**Host Handoff**:
+The recorded transfer of Mission leadership from one Host Agent to another while preserving
+the same Workers, Artifacts, usage, Evaluations, and Evolution Proposals.
+
 ### Token Efficiency
 
 **TokenWise**:

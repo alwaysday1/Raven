@@ -125,3 +125,107 @@ export interface SkillHubSearchResult {
   page: number;
   limit: number;
 }
+
+export type GtmHostPlatform = "codex" | "claude_code" | "raven";
+export type GtmMissionStatus = "draft" | "active" | "paused" | "completed" | "failed";
+export type GtmWorkerStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type GtmEvolutionStatus = "proposed" | "validated" | "canary" | "promoted" | "rejected" | "rolled_back";
+
+export interface GtmHostIdentity {
+  platform: GtmHostPlatform;
+  label: string;
+  session_ref?: string | null;
+}
+
+export interface GtmUsageTotals {
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface GtmWorkerRun {
+  id: string;
+  role: string;
+  label: string;
+  task: string;
+  model_tier: "fast" | "balanced" | "premium" | "judge" | "local";
+  model: string;
+  provider: string;
+  status: GtmWorkerStatus;
+  summary?: string | null;
+  usage: GtmUsageTotals;
+  created_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface GtmArtifact {
+  id: string;
+  kind: string;
+  title: string;
+  summary: string;
+  content: string;
+  producer_worker_id?: string | null;
+  evidence: string[];
+  created_at: string;
+}
+
+export interface GtmEvaluationResult {
+  id: string;
+  evaluator: string;
+  verdict: "pass" | "improve" | "fail";
+  score_before?: number | null;
+  score_after?: number | null;
+  findings: string[];
+  metrics: Record<string, number>;
+  created_at: string;
+}
+
+export interface GtmEvolutionProposal {
+  id: string;
+  capability: string;
+  from_version: string;
+  to_version: string;
+  hypothesis: string;
+  evidence: string[];
+  status: GtmEvolutionStatus;
+  benchmark_delta?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GtmHostHandoff {
+  from_host: GtmHostIdentity;
+  to_host: GtmHostIdentity;
+  reason: string;
+  at: string;
+}
+
+export interface GtmMissionEvent {
+  id: string;
+  type: string;
+  actor: string;
+  message: string;
+  data: JsonObject;
+  at: string;
+}
+
+export interface GtmMission {
+  id: string;
+  title: string;
+  objective: string;
+  brand: string;
+  status: GtmMissionStatus;
+  leader: GtmHostIdentity;
+  workers: GtmWorkerRun[];
+  artifacts: GtmArtifact[];
+  evaluations: GtmEvaluationResult[];
+  evolutions: GtmEvolutionProposal[];
+  capabilities: Record<string, string>;
+  handoffs: GtmHostHandoff[];
+  events: GtmMissionEvent[];
+  usage: GtmUsageTotals;
+  metadata: JsonObject;
+  created_at: string;
+  updated_at: string;
+}

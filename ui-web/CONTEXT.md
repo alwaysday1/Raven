@@ -22,6 +22,12 @@ The centered modal opened from the sidebar Models / Skills / Plugins buttons. Ea
 button opens one single-purpose dialog: model/provider configuration (switch model,
 save or clear provider keys), the Skill Hub browser, or the Channel table.
 
+**Mission Control**:
+The `/gtm` Web surface for observing and advancing a GTM Mission. It visualizes the Host
+Agent, heterogeneous Worker Runs, Artifact graph, token and cost totals, Evaluation results,
+Evolution Proposals, and Host Handoffs. All reads and writes go through `gtm.*` TUI-RPC
+methods and the shared Runtime Mission ledger.
+
 **Skill Hub**:
 The evermind skill catalog at `skillhub.evermind.ai`. The Web browses it through the
 same-origin `/api/skillhub` route, which proxies the public search endpoint. Installing
@@ -36,7 +42,7 @@ _Avoid_: calling it the Spine — it carries already-adapted Turn Events, not Ru
 ## Boundaries
 
 - Browser code calls only same-origin `/api/*` routes.
-- Server routes use TUI-RPC for Session and Turn operations. The only external call is
+- Server routes use TUI-RPC for Session, Turn, and GTM Mission operations. The only external call is
   the read-only Skill Hub search proxy.
 - Workspace previews are read-only, restricted to the launch directory, and limited to
   text files no larger than 1 MiB. Secret and generated directories are excluded.

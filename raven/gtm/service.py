@@ -1,0 +1,216 @@
+"""Application service shared by CLI, MCP, TUI-RPC, and Raven Web."""
+
+from __future__ import annotations
+
+from raven.gtm.models import (
+    Artifact,
+    EvaluationResult,
+    EvolutionProposal,
+    GtmMission,
+    HostHandoff,
+    HostIdentity,
+    MissionEvent,
+    UsageTotals,
+    WorkerRun,
+    utc_now,
+)
+from raven.gtm.store import GtmMissionStore, MissionNotFoundError
+
+
+_EVOLUTION_TRANSITIONS = {
+    "proposed": {"validated", "rejected"},
+    "validated": {"canary", "promoted", "rejected"},
+    "canary": {"promoted", "rejected", "rolled_back"},
+    "promoted": {"rolled_back"},
+    "rejected": set(),
+    "rolled_back": set(),
+}
+
+
+class GtmMissionService:
+    def __init__(self, store: GtmMissionStore | None = None) -> None:
+        self.store = store or GtmMissionStore()
+
+    def list_missions(self) -> list[GtmMission]:
+        return self.store.list()
+
+    def get_mission(self, mission_id: str) -> GtmMission:
+        return self.store.get(mission_id)
+
+    def create_mission(
+        self,
+        *,
+        title: str,
+        objective: str,
+        brand: str,
+        leader: HostIdentity,
+        metadata: dict | None = None,
+    ) -> GtmMission:
+        mission = GtmMission(
+            title=title,
+            objective=objective,
+            brand=brand,
+            leader=leader,
+            metadata=metadata or {},
+        )
+        mission.events.append(
+            MissionEvent(
+                type="mission.created",
+                actor=leader.platform,
+                message=f"{leader.label} created the mission and remains the lead agent.",
+            )
+        )
+        return self.store.create(mission)
+
+    def delegate_worker(self, mission_id: str, worker: WorkerRun) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.workers.append(worker)
+            mission.events.append(
+                MissionEvent(
+                    type="worker.delegated",
+                    actor=mission.leader.platform,
+                    message=f"Delegated {worker.label} to {worker.model_tier} worker {worker.model}.",
+                    data={"worker_id": worker.id, "role": worker.role},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def update_worker(
+        self,
+        mission_id: str,
+        worker_id: str,
+        *,
+        status: str,
+        summary: str | None = None,
+        usage: UsageTotals | None = None,
+    ) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            worker = next((item for item in mission.workers if item.id == worker_id), None)
+            if worker is None:
+                raise MissionNotFoundError(worker_id)
+            worker.status = status
+            if status == "running" and worker.started_at is None:
+                worker.started_at = utc_now()
+            if status in {"completed", "failed", "cancelled"}:
+                worker.completed_at = utc_now()
+            if summary is not None:
+                worker.summary = summary
+            if usage is not None:
+                mission.usage.input_tokens += usage.input_tokens - worker.usage.input_tokens
+                mission.usage.output_tokens += usage.output_tokens - worker.usage.output_tokens
+                mission.usage.cost_usd += usage.cost_usd - worker.usage.cost_usd
+                worker.usage = usage
+            mission.events.append(
+                MissionEvent(
+                    type=f"worker.{status}",
+                    actor=worker.role,
+                    message=summary or f"{worker.label} is {status}.",
+                    data={"worker_id": worker.id},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def add_artifact(self, mission_id: str, artifact: Artifact) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.artifacts.append(artifact)
+            mission.events.append(
+                MissionEvent(
+                    type="artifact.created",
+                    actor=artifact.producer_worker_id or mission.leader.platform,
+                    message=f"Created {artifact.title}.",
+                    data={"artifact_id": artifact.id, "kind": artifact.kind},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def record_evaluation(self, mission_id: str, evaluation: EvaluationResult) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.evaluations.append(evaluation)
+            mission.events.append(
+                MissionEvent(
+                    type="evaluation.recorded",
+                    actor=evaluation.evaluator,
+                    message=f"Evaluation verdict: {evaluation.verdict}.",
+                    data={"evaluation_id": evaluation.id},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def propose_evolution(self, mission_id: str, proposal: EvolutionProposal) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.evolutions.append(proposal)
+            mission.events.append(
+                MissionEvent(
+                    type="evolution.proposed",
+                    actor="raven",
+                    message=f"Proposed {proposal.capability} {proposal.from_version} → {proposal.to_version}.",
+                    data={"evolution_id": proposal.id},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def set_evolution_status(
+        self,
+        mission_id: str,
+        evolution_id: str,
+        *,
+        status: str,
+        benchmark_delta: float | None = None,
+    ) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            proposal = next((item for item in mission.evolutions if item.id == evolution_id), None)
+            if proposal is None:
+                raise MissionNotFoundError(evolution_id)
+            if status not in _EVOLUTION_TRANSITIONS[proposal.status]:
+                raise ValueError(f"invalid evolution transition: {proposal.status} -> {status}")
+            if status in {"validated", "canary", "promoted"} and not proposal.evidence:
+                raise ValueError("evolution requires evidence before validation or promotion")
+            proposal.status = status
+            proposal.updated_at = utc_now()
+            if benchmark_delta is not None:
+                proposal.benchmark_delta = benchmark_delta
+            if status == "promoted":
+                mission.capabilities[proposal.capability] = proposal.to_version
+            if status == "rolled_back":
+                mission.capabilities[proposal.capability] = proposal.from_version
+            mission.events.append(
+                MissionEvent(
+                    type=f"evolution.{status}",
+                    actor="raven",
+                    message=f"{proposal.capability} is now {status}.",
+                    data={"evolution_id": proposal.id},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def handoff(self, mission_id: str, *, to_host: HostIdentity, reason: str) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            handoff = HostHandoff(from_host=mission.leader, to_host=to_host, reason=reason)
+            mission.handoffs.append(handoff)
+            mission.leader = to_host
+            mission.events.append(
+                MissionEvent(
+                    type="mission.handoff",
+                    actor=to_host.platform,
+                    message=f"Mission leadership moved to {to_host.label} without losing organizational state.",
+                    data={"reason": reason},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+
+__all__ = ["GtmMissionService"]
