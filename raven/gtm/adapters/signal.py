@@ -109,8 +109,16 @@ def _excerpt_around(raw: str, url: str) -> str:
     idx = raw.find(url)
     if idx == -1:
         return raw
-    start = max(0, idx - _EXCERPT_RADIUS)
-    end = min(len(raw), idx + len(url) + _EXCERPT_RADIUS)
+    # Clip the window at the neighbouring results' URLs, not just at a fixed
+    # radius: in compact search output the results sit close together, so a bare
+    # radius would pull a sibling result's text into this URL's excerpt and a
+    # citation would then quote text belonging to a different source.
+    after = idx + len(url)
+    others = [match.span() for match in _URL_RE.finditer(raw) if match.start() != idx]
+    floor = max((end for _, end in others if end <= idx), default=0)
+    ceiling = min((start for start, _ in others if start >= after), default=len(raw))
+    start = max(floor, idx - _EXCERPT_RADIUS)
+    end = min(ceiling, after + _EXCERPT_RADIUS)
     return raw[start:end].strip()
 
 

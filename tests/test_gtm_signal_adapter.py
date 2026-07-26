@@ -180,3 +180,39 @@ def test_repeated_url_cites_the_original_evidence_id(tmp_path: Path) -> None:
     evidence_id = records[0].id
     assert f"[{evidence_id}]" in first_output
     assert f"[{evidence_id}]" in second_output
+
+
+class _CompactSearch:
+    async def execute(self, **kwargs) -> str:
+        del kwargs
+        return (
+            "1. Alpha result about durable missions\n"
+            "   https://example.test/alpha\n"
+            "   Alpha snippet body.\n"
+            "2. Beta result about pricing pages\n"
+            "   https://example.test/beta\n"
+            "   Beta snippet body.\n"
+        )
+
+
+def test_compact_search_results_do_not_share_excerpts(tmp_path: Path) -> None:
+    service, mission_id = _service(tmp_path)
+    tool = MarketSignalSearchTool(
+        service=service,
+        mission_id=mission_id,
+        search_tool=_CompactSearch(),
+        fetch_tool=_Fetch(),
+    )
+    asyncio.run(tool.execute(query="raven"))
+    alpha, beta = service.get_mission(mission_id).evidence_records
+    assert alpha.source_url.endswith("/alpha")
+    assert alpha.excerpt != beta.excerpt
+    assert "Alpha snippet body" in alpha.excerpt
+    assert "Beta snippet body" in beta.excerpt
+    # The integrity property that matters for citation: an excerpt never contains
+    # a URL other than its own, so a model cannot misattribute the text to a
+    # different source. Adjacent lines from a neighbouring result can still fall
+    # inside the window, because separating them would mean parsing a specific
+    # search tool's layout, which is not a contract this adapter owns.
+    assert beta.source_url not in alpha.excerpt
+    assert alpha.source_url not in beta.excerpt
