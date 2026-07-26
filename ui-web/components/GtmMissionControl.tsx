@@ -36,6 +36,8 @@ import type {
   GtmArtifact,
   GtmMission,
   GtmMissionEvent,
+  GtmPlanNode,
+  GtmSkillInvocation,
   GtmWorkItem
 } from "@/lib/rpc/types";
 
@@ -102,7 +104,13 @@ const COPY = {
     evaluationEmpty: "An independent evaluator records whether the delivery meets the objective.",
     evaluationHeading: "Did the delivery meet the objective?",
     evaluationKicker: "INDEPENDENT EVALUATION",
-    after: "AFTER"
+    after: "AFTER",
+    nodeHost: "Host",
+    nodeModel: "Model",
+    nodeTools: "Tools",
+    nodeContract: "Contract",
+    nodeArtifacts: "Artifacts",
+    nodeCost: "Cost"
   },
   zh: {
     artifacts: "成果",
@@ -166,7 +174,13 @@ const COPY = {
     evaluationEmpty: "独立评估者会记录交付是否真正达到目标。",
     evaluationHeading: "交付是否真正达到目标？",
     evaluationKicker: "独立评估",
-    after: "升级后"
+    after: "升级后",
+    nodeHost: "主机",
+    nodeModel: "模型",
+    nodeTools: "工具",
+    nodeContract: "契约",
+    nodeArtifacts: "成果",
+    nodeCost: "成本"
   }
 } as const;
 
@@ -174,14 +188,6 @@ const STAGES = {
   en: ["Team ready", "Work running", "Artifacts saved", "Advisor decision", "Delivery complete", "Evaluation recorded", "Evolution proposed", "Mission preserved"],
   zh: ["团队就绪", "执行中", "成果已保存", "顾问决策", "交付完成", "评估已记录", "进化候选", "任务已保存"]
 } as const;
-
-const ROLE_LABELS: Record<string, string> = {
-  campaign_operator: "营销执行",
-  growth_evaluator: "增长评估",
-  market_signal_scout: "市场信号研究",
-  positioning_strategist: "市场定位策略",
-  strategy_advisor: "战略顾问"
-};
 
 const STATUS_LABELS: Record<string, string> = {
   cancelled: "已取消",
@@ -220,10 +226,6 @@ function titleCase(value: string): string {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function localizedRole(worker: GtmWorkItem, locale: GtmLocale): string {
-  return locale === "zh" ? ROLE_LABELS[worker.role] ?? worker.label : titleCase(worker.role);
-}
-
 function localizedStatus(status: string, locale: GtmLocale): string {
   return locale === "zh" ? STATUS_LABELS[status] ?? status : status;
 }
@@ -257,13 +259,6 @@ function eventLabel(event: GtmMissionEvent, locale: GtmLocale): string {
   return event.message;
 }
 
-function workerProgress(worker: GtmWorkItem): number {
-  if (worker.status === "completed") return 100;
-  if (worker.status === "running") return 62;
-  if (worker.status === "failed" || worker.status === "cancelled") return 100;
-  return 12;
-}
-
 function missionStage(mission: GtmMission): number {
   if (mission.metadata.demo === true) return Number(mission.metadata.demo_stage ?? 0);
   if (mission.handoffs.length) return 7;
@@ -276,19 +271,48 @@ function missionStage(mission: GtmMission): number {
   return 0;
 }
 
-function WorkerCard({ locale, item }: { locale: GtmLocale; item: GtmWorkItem }) {
-  return <article className={`gtm-worker gtm-status-${item.status}`}>
+function NodeCard({
+  locale,
+  copy,
+  item,
+  node,
+  invocations,
+  artifactCount
+}: {
+  locale: GtmLocale;
+  copy: typeof COPY.en | typeof COPY.zh;
+  item: GtmWorkItem;
+  node?: GtmPlanNode;
+  invocations: GtmSkillInvocation[];
+  artifactCount: number;
+}) {
+  const latest = invocations[invocations.length - 1];
+  const skillRef = latest?.skill_id ?? item.skill_refs[0] ?? "unresolved";
+  const version = latest?.skill_version ? `@${latest.skill_version}` : "";
+  const cost = invocations.reduce((total, row) => total + row.token_usage.cost_usd, 0);
+  const tools = latest?.tool_names ?? [];
+  return <article className={`gtm-node gtm-status-${item.status}`}>
     <header>
-      <span className="gtm-worker-icon"><Bot size={18} /></span>
-      <span><strong>{item.label}</strong><small>{localizedRole(item, locale)}</small></span>
+      <span className="gtm-node-icon"><Bot size={18} /></span>
+      <span>
+        <strong>{node ? titleCase(item.role) : item.label}</strong>
+        <small className="gtm-node-skill">{skillRef}{version}</small>
+      </span>
       <span className={`gtm-tier gtm-tier-${item.model_tier}`}>{item.model_tier}</span>
     </header>
-    <p>{item.summary ?? item.task}</p>
-    <div className="gtm-progress"><span style={{ width: `${workerProgress(item)}%` }} /></div>
+    <p>{item.summary ?? node?.purpose ?? item.task}</p>
+    <dl className="gtm-node-facts">
+      <div><dt>{copy.nodeHost}</dt><dd>{latest?.host.label ?? item.assigned_host?.label ?? "unassigned"}</dd></div>
+      <div><dt>{copy.nodeModel}</dt><dd>{latest?.model ?? item.model}</dd></div>
+      <div><dt>{copy.nodeTools}</dt><dd>{tools.length ? tools.join(", ") : "none"}</dd></div>
+      <div><dt>{copy.nodeContract}</dt><dd>{node?.output_contract_kind ?? "unknown"}</dd></div>
+      <div><dt>{copy.nodeArtifacts}</dt><dd>{artifactCount}</dd></div>
+      <div><dt>{copy.nodeCost}</dt><dd>${cost.toFixed(2)}</dd></div>
+    </dl>
     <footer>
-      <span><Cpu size={13} /> {item.model}</span>
       <span>{item.status === "completed" ? <Check size={13} /> : item.status === "running" ? <Activity size={13} /> : <Clock3 size={13} />} {localizedStatus(item.status, locale)}</span>
       <span>{formatTokens(item.usage.input_tokens + item.usage.output_tokens, locale)} tok</span>
+      {item.attempt > 0 && <span>attempt {item.attempt + 1}</span>}
     </footer>
   </article>;
 }
@@ -371,6 +395,16 @@ export function GtmMissionControl() {
   const evaluation = selected?.evaluations.at(-1);
   const evolution = selected?.evolutions.at(-1);
   const recentEvents = useMemo(() => selected?.events.slice(-10).reverse() ?? [], [selected]);
+  const invocationsByItem = useMemo(() => {
+    const map = new Map<string, GtmSkillInvocation[]>();
+    for (const row of selected?.skill_invocations ?? []) {
+      const bucket = map.get(row.work_item_id);
+      if (bucket) bucket.push(row);
+      else map.set(row.work_item_id, [row]);
+    }
+    return map;
+  }, [selected]);
+  const nodesById = useMemo(() => new Map((selected?.plan?.nodes ?? []).map((node) => [node.id, node])), [selected]);
 
   return <main className="gtm-shell" lang={locale === "zh" ? "zh-CN" : "en"}>
     <header className="gtm-topbar">
@@ -452,7 +486,15 @@ export function GtmMissionControl() {
               <div className="gtm-two-column">
                 <section className="gtm-panel">
                   <header><div><span className="gtm-section-kicker">{copy.teamKicker}</span><h2>{copy.teamHeading}</h2></div><Cpu size={22} /></header>
-                  <div className="gtm-worker-grid">{selected.work_items.map((item) => <WorkerCard key={item.id} locale={locale} item={item} />)}</div>
+                  <div className="gtm-node-grid">{selected.work_items.map((item) => <NodeCard
+                    artifactCount={selected.artifacts.filter((artifact) => artifact.producer_worker_id === item.id).length}
+                    copy={copy}
+                    invocations={invocationsByItem.get(item.id) ?? []}
+                    item={item}
+                    key={item.id}
+                    locale={locale}
+                    node={nodesById.get(item.plan_node_id ?? item.role)}
+                  />)}</div>
                 </section>
                 <section className="gtm-panel gtm-timeline">
                   <header><div><span className="gtm-section-kicker">{copy.ledgerKicker}</span><h2>{copy.ledgerHeading}</h2></div><Activity size={22} /></header>

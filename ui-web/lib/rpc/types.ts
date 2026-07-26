@@ -247,6 +247,9 @@ export interface GtmMission {
   metadata: JsonObject;
   created_at: string;
   updated_at: string;
+  plan?: GtmMissionPlan | null;
+  skill_invocations: GtmSkillInvocation[];
+  evidence_records: GtmEvidenceRecord[];
 }
 
 export interface GtmWorkerTemplate {
@@ -287,6 +290,10 @@ export interface GtmBudgetPolicy {
   max_wall_clock_seconds: number;
 }
 
+export interface GtmRetryPolicy {
+  max_attempts: number;
+}
+
 export interface GtmPlanNode {
   id: string;
   purpose: string;
@@ -296,6 +303,7 @@ export interface GtmPlanNode {
   tool_policy: "none" | "read";
   input_artifact_kinds: string[];
   output_contract_kind: string;
+  retry_policy: GtmRetryPolicy;
   timeout_seconds: number;
   selection_reason: string;
 }
@@ -334,4 +342,16 @@ export interface GtmSkillInvocation {
   outcome: "running" | "success" | "partial" | "failed" | "cancelled";
   started_at: string;
   finished_at?: string | null;
+}
+
+export interface GtmEvidenceRecord {
+  id: string;
+  source_url: string;
+  title: string;
+  excerpt: string;
+  retrieved_with: string;
+  retrieved_at: string;
+  content_digest: string;
+  repeatable: boolean;
+  sensitive: boolean;
 }
