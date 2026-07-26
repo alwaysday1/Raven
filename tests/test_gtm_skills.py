@@ -108,3 +108,48 @@ def test_resolve_body_and_digest_describe_same_bytes(tmp_path: Path) -> None:
     m = re.match(r"^---\n.*?\n---\n?", raw_text, re.DOTALL)
     assert m is not None
     assert descriptor.body == raw_text[m.end() :]
+
+
+def test_resolve_in_place_edit_keeps_all_fields_consistent(tmp_path: Path) -> None:
+    skill_dir = _write_skill(tmp_path, "gtm-in-place-edit", "First body.", version="1.0.0")
+    resolver = _resolver(tmp_path)
+    first = resolver.resolve("gtm-in-place-edit")
+    assert first.version == "1.0.0"
+
+    _write_skill(tmp_path, "gtm-in-place-edit", "Second body.", version="2.0.0")
+    second = resolver.resolve("gtm-in-place-edit")
+
+    raw_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    assert second.version == "2.0.0"
+    assert "Second body." in second.body
+    assert "First body." not in second.body
+    assert second.content_digest == content_digest(raw_text)
+    assert second.content_digest != first.content_digest
+
+
+def test_resolve_raises_when_frontmatter_name_no_longer_matches_cache(tmp_path: Path) -> None:
+    _write_skill(tmp_path, "gtm-renamed-skill", "Original body.")
+    resolver = _resolver(tmp_path)
+    first = resolver.resolve("gtm-renamed-skill")
+    assert first.name == "gtm-renamed-skill"
+
+    skill_path = tmp_path / "skills" / "gtm-renamed-skill" / "SKILL.md"
+    skill_path.write_text(
+        "---\nname: gtm-renamed-skill-v2\ndescription: renamed.\n---\n\nNew body.\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SkillResolutionError, match="gtm-renamed-skill-v2"):
+        resolver.resolve("gtm-renamed-skill")
+
+
+def test_resolve_rescan_is_bounded_to_one_per_resolver(tmp_path: Path) -> None:
+    resolver = _resolver(tmp_path)
+
+    with pytest.raises(SkillResolutionError, match="absent-skill-one"):
+        resolver.resolve("absent-skill-one")
+
+    _write_skill(tmp_path, "gtm-added-after-miss", "Body.")
+
+    with pytest.raises(SkillResolutionError, match="gtm-added-after-miss"):
+        resolver.resolve("gtm-added-after-miss")

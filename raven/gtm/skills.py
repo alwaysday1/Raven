@@ -7,8 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from raven.gtm.models import StrictModel
-from raven.memory_engine.skill_local.registry import SkillRegistry
-from raven.memory_engine.skill_local.registry import _strip_frontmatter
+from raven.memory_engine.skill_local.registry import SkillRegistry, _parse_frontmatter, _strip_frontmatter
 
 RiskLevel = Literal["read", "write", "publish", "spend"]
 TrustState = Literal["trusted", "reviewed", "unreviewed", "blocked"]
@@ -59,19 +58,37 @@ class SkillResolver:
     def __init__(self, registry: SkillRegistry, catalog: dict[str, SkillCatalogEntry] | None = None) -> None:
         self.registry = registry
         self.catalog = catalog or {}
+        self._rescanned = False
 
     def resolve(self, name: str) -> SkillDescriptor:
         meta = self.registry.get(name)
         if meta is None:
-            self.registry.invalidate_cache()
-            meta = self.registry.get(name)
+            # Bounded to once per resolver instance: downstream callers probe
+            # for optional candidate skills that are legitimately absent, and
+            # each miss would otherwise drop the whole cache and force every
+            # already-resolved skill in the same loop to be rescanned. A
+            # skill installed after this instance's first miss won't be seen
+            # by it, which is acceptable because resolvers are short-lived
+            # (built per planner / per mission runner) and stage 1 never
+            # installs a skill mid-run.
+            if not self._rescanned:
+                self.registry.invalidate_cache()
+                self._rescanned = True
+                meta = self.registry.get(name)
         if meta is None:
             raise SkillResolutionError(f"skill is not installed: {name}")
         source = _source_name(meta.source)
         qualified_id = f"{source}/{meta.name}"
         entry = self.catalog.get(qualified_id, SkillCatalogEntry())
-        raw_version = meta.raw_frontmatter.get("version")
         raw_text = self._file_text(meta.path)
+        raw_frontmatter = _parse_frontmatter(raw_text) or {}
+        fresh_name = raw_frontmatter.get("name")
+        if fresh_name and fresh_name != meta.name:
+            raise SkillResolutionError(
+                f"on-disk skill identity changed for {name!r}: "
+                f"cached name={meta.name!r}, on-disk frontmatter name={fresh_name!r}"
+            )
+        raw_version = raw_frontmatter.get("version")
         return SkillDescriptor(
             qualified_id=qualified_id,
             name=meta.name,
