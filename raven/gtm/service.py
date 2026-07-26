@@ -97,6 +97,22 @@ class GtmMissionService:
 
         return self.store.mutate(mission_id, apply)
 
+    def replace_work_items(self, mission_id: str, items: list[WorkItem]) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.work_items = list(items)
+            mission.usage = UsageTotals()
+            mission.events.append(
+                MissionEvent(
+                    type="mission.replanned",
+                    actor="raven",
+                    message=f"Replaced the work item set with {len(items)} plan-derived items.",
+                    data={"work_item_ids": [item.id for item in items]},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
     def add_work_item(self, mission_id: str, item: WorkItem) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
             mission.work_items.append(item)

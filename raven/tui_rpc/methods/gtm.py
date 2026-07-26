@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.demo import GtmDemoRunner
 from raven.gtm.evidence import EvidenceNotFoundError, EvidenceValidationError, GtmEvidenceStore
-from raven.gtm.models import BudgetPolicy, HostIdentity
+from raven.gtm.models import BudgetPolicy, GtmMission, HostIdentity
 from raven.gtm.planner import MissionPlanner, PlanCompilationError, plan_to_work_items
 from raven.gtm.runner import AgentLoopFactory, RavenMissionRunner, default_resolver
 from raven.gtm.service import GtmMissionService
@@ -53,6 +53,61 @@ async def gtm_get(params: dict, *, service: GtmMissionService | None = None) -> 
             "GTM mission was not found",
             data={"mission_id": mission_id},
         ) from exc
+    return {"mission": mission.model_dump(mode="json")}
+
+
+def _get_mission(service: GtmMissionService, mission_id: str) -> GtmMission:
+    try:
+        return service.get_mission(mission_id)
+    except MissionNotFoundError as exc:
+        raise ConfigValidationError("GTM mission was not found", data={"mission_id": mission_id}) from exc
+
+
+async def gtm_plan_get(params: dict, *, service: GtmMissionService | None = None) -> dict:
+    mission_id = _mission_id(params)
+    mission = _get_mission(service or _service(), mission_id)
+    return {"plan": mission.plan.model_dump(mode="json") if mission.plan is not None else None}
+
+
+async def gtm_invocations_list(params: dict, *, service: GtmMissionService | None = None) -> dict:
+    mission_id = _mission_id(params)
+    mission = _get_mission(service or _service(), mission_id)
+    return {"invocations": [row.model_dump(mode="json") for row in mission.skill_invocations]}
+
+
+async def gtm_evidence_records(params: dict, *, service: GtmMissionService | None = None) -> dict:
+    mission_id = _mission_id(params)
+    mission = _get_mission(service or _service(), mission_id)
+    return {"records": [row.model_dump(mode="json") for row in mission.evidence_records]}
+
+
+async def gtm_plan_recompile(
+    params: dict,
+    *,
+    service: GtmMissionService | None = None,
+    resolver: SkillResolver | None = None,
+) -> dict:
+    mission_service = service or _service()
+    mission_id = _mission_id(params)
+    mission = _get_mission(mission_service, mission_id)
+    if any(item.status == "running" for item in mission.work_items):
+        raise ConfigValidationError(
+            "Mission cannot be recompiled while a work item is running",
+            data={"mission_id": mission_id},
+        )
+    objective = str(params.get("objective") or mission.objective)
+    previous_version = mission.plan.plan_version if mission.plan is not None else 0
+    try:
+        plan = MissionPlanner(resolver or default_resolver()).compile(
+            mission_id=mission_id,
+            objective=objective,
+            plan_version=previous_version + 1,
+            requested_skills=params.get("skills") or None,
+        )
+    except PlanCompilationError as exc:
+        raise ConfigValidationError(str(exc)) from exc
+    mission = mission_service.set_mission_plan(mission_id, plan)
+    mission = mission_service.replace_work_items(mission_id, plan_to_work_items(plan))
     return {"mission": mission.model_dump(mode="json")}
 
 
@@ -258,6 +313,10 @@ def register_gtm_methods(dispatcher: "Dispatcher", *, agent_loop_factory: AgentL
     dispatcher.register("gtm.evidence.list", gtm_evidence_list)
     dispatcher.register("gtm.evidence.get", gtm_evidence_get)
     dispatcher.register("gtm.activity.list", gtm_activity_list)
+    dispatcher.register("gtm.plan.get", gtm_plan_get)
+    dispatcher.register("gtm.plan.recompile", gtm_plan_recompile)
+    dispatcher.register("gtm.invocations.list", gtm_invocations_list)
+    dispatcher.register("gtm.evidence.records", gtm_evidence_records)
     dispatcher.register("gtm.create", gtm_create)
     dispatcher.register("gtm.run", run_mission)
     dispatcher.register("gtm.demo.create", gtm_demo_create)
@@ -271,8 +330,12 @@ __all__ = [
     "gtm_create",
     "gtm_evidence_get",
     "gtm_evidence_list",
+    "gtm_evidence_records",
     "gtm_get",
+    "gtm_invocations_list",
     "gtm_list",
+    "gtm_plan_get",
+    "gtm_plan_recompile",
     "gtm_run",
     "gtm_templates",
     "register_gtm_methods",

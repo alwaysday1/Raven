@@ -15,10 +15,17 @@ from raven.gtm.models import (
     UsageTotals,
     WorkItem,
 )
+from raven.gtm.planner import MissionPlanner, plan_to_work_items
+from raven.gtm.runner import default_resolver
 from raven.gtm.service import GtmMissionService
+from raven.gtm.skills import SkillResolver
 
 
-def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
+def create_mcp_server(
+    service: GtmMissionService | None = None,
+    *,
+    resolver: SkillResolver | None = None,
+) -> FastMCP:
     mission_service = service or GtmMissionService()
     demo = GtmDemoRunner(mission_service)
     server = FastMCP(
@@ -227,6 +234,87 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
     def raven_gtm_advance_sample_mission(mission_id: str) -> dict[str, Any]:
         """Advance the deterministic local sample by one visible stage."""
         return demo.advance(mission_id).model_dump(mode="json")
+
+    @server.tool()
+    def raven_mission_create(objective: str, title: str = "", brand: str = "Raven") -> dict[str, Any]:
+        """Create a durable mission through the same service layer Raven Web uses."""
+        mission = mission_service.create_mission(
+            title=title or objective[:80],
+            objective=objective,
+            brand=brand,
+            leader=HostIdentity(platform="codex", label="Codex"),
+        )
+        return mission.model_dump(mode="json")
+
+    @server.tool()
+    def raven_mission_compile(mission_id: str, objective: str = "") -> dict[str, Any]:
+        """Compile or recompile the mission plan and replace its work items."""
+        mission = mission_service.get_mission(mission_id)
+        plan = MissionPlanner(resolver or default_resolver()).compile(
+            mission_id=mission_id,
+            objective=objective or mission.objective,
+            plan_version=(mission.plan.plan_version if mission.plan else 0) + 1,
+        )
+        mission_service.set_mission_plan(mission_id, plan)
+        return mission_service.replace_work_items(mission_id, plan_to_work_items(plan)).model_dump(mode="json")
+
+    @server.tool()
+    def raven_mission_start(mission_id: str) -> dict[str, Any]:
+        """Explain how to start execution, since the stdio MCP process owns no AgentLoop."""
+        raise ValueError(
+            "Starting execution requires a Raven runtime with a configured model. "
+            f"Run 'raven gtm run {mission_id}' or start it from Raven Web; then poll raven_mission_status."
+        )
+
+    @server.tool()
+    def raven_mission_status(mission_id: str) -> dict[str, Any]:
+        """Report plan version, work item state, and usage without the full mission payload."""
+        mission = mission_service.get_mission(mission_id)
+        return {
+            "id": mission.id,
+            "status": mission.status,
+            "plan_version": mission.plan.plan_version if mission.plan else None,
+            "work_items": [
+                {"id": item.id, "role": item.role, "status": item.status, "skill_refs": item.skill_refs}
+                for item in mission.work_items
+            ],
+            "artifact_kinds": [artifact.kind for artifact in mission.artifacts],
+            "invocation_count": len(mission.skill_invocations),
+            "usage": mission.usage.model_dump(mode="json"),
+            "latest_verdict": mission.evaluations[-1].verdict if mission.evaluations else None,
+        }
+
+    @server.tool()
+    def raven_artifact_list(mission_id: str) -> list[dict[str, Any]]:
+        """List artifact summaries for a mission without their full content."""
+        return [
+            {
+                "id": artifact.id,
+                "kind": artifact.kind,
+                "title": artifact.title,
+                "summary": artifact.summary,
+                "producer_invocation_id": artifact.producer_invocation_id,
+                "evidence": artifact.evidence,
+            }
+            for artifact in mission_service.get_mission(mission_id).artifacts
+        ]
+
+    @server.tool()
+    def raven_artifact_get(mission_id: str, artifact_id: str) -> dict[str, Any]:
+        """Fetch one artifact's full content by id."""
+        mission = mission_service.get_mission(mission_id)
+        artifact = next((item for item in mission.artifacts if item.id == artifact_id), None)
+        if artifact is None:
+            raise ValueError(f"artifact was not found: {artifact_id}")
+        return artifact.model_dump(mode="json")
+
+    @server.tool()
+    def raven_evaluation_run(mission_id: str) -> dict[str, Any]:
+        """Explain how to run the independent judge, since it also needs a configured AgentLoop."""
+        raise ValueError(
+            "Running the independent judge requires a Raven runtime with a configured model. "
+            f"Run 'raven gtm run {mission_id}' or start it from Raven Web; then poll raven_mission_status."
+        )
 
     return server
 

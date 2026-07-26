@@ -7,6 +7,7 @@ import pytest
 
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.evidence import GtmEvidenceStore
+from raven.gtm.models import EvidenceRecord, UsageTotals
 from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
@@ -20,8 +21,12 @@ from raven.tui_rpc.methods.gtm import (
     gtm_demo_create,
     gtm_evidence_get,
     gtm_evidence_list,
+    gtm_evidence_records,
     gtm_get,
+    gtm_invocations_list,
     gtm_list,
+    gtm_plan_get,
+    gtm_plan_recompile,
     gtm_templates,
 )
 
@@ -214,3 +219,129 @@ async def test_gtm_rpc_reads_sanitized_mission_activity(service: GtmMissionServi
     )
 
     assert result == {"activity": []}
+
+
+async def test_plan_get_returns_the_compiled_plan(service: GtmMissionService, tmp_path: Path) -> None:
+    created = await gtm_create(
+        {
+            "title": "Promote Raven",
+            "objective": "Promote Raven with a 14-day launch and outbound plan.",
+            "template_id": "gtm",
+        },
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+    mission_id = created["mission"]["id"]
+
+    result = await gtm_plan_get({"mission_id": mission_id}, service=service)
+
+    assert result["plan"]["recipe_id"] == "gtm.launch.v1"
+    assert [node["id"] for node in result["plan"]["nodes"]][0] == "market_signals"
+    assert result["plan"]["nodes"][0]["skill_refs"] == ["local/gtm-market-signals"]
+
+
+async def test_plan_get_returns_none_before_a_plan_is_compiled(service: GtmMissionService) -> None:
+    created = await gtm_demo_create({}, service=service)
+
+    result = await gtm_plan_get({"mission_id": created["mission"]["id"]}, service=service)
+
+    assert result["plan"] is None
+
+
+async def test_plan_get_raises_for_a_missing_mission(service: GtmMissionService) -> None:
+    with pytest.raises(ConfigValidationError):
+        await gtm_plan_get({"mission_id": "missing"}, service=service)
+
+
+async def test_invocations_list_is_empty_before_a_run(service: GtmMissionService, tmp_path: Path) -> None:
+    created = await gtm_create(
+        {"title": "Promote Raven", "objective": "Refresh positioning.", "template_id": "gtm"},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+
+    result = await gtm_invocations_list({"mission_id": created["mission"]["id"]}, service=service)
+
+    assert result["invocations"] == []
+
+
+async def test_evidence_records_lists_recorded_evidence(service: GtmMissionService) -> None:
+    created = await gtm_demo_create({}, service=service)
+    mission_id = created["mission"]["id"]
+    service.record_evidence(
+        mission_id,
+        EvidenceRecord(
+            source_url="https://example.com/report",
+            excerpt="Example evidence excerpt.",
+            retrieved_with="raven:fetch",
+            content_digest="sha256:deadbeef",
+        ),
+    )
+
+    result = await gtm_evidence_records({"mission_id": mission_id}, service=service)
+
+    assert [record["source_url"] for record in result["records"]] == ["https://example.com/report"]
+
+
+async def test_plan_recompile_replaces_work_items(service: GtmMissionService, tmp_path: Path) -> None:
+    created = await gtm_create(
+        {"title": "Promote Raven", "objective": "Refresh positioning.", "template_id": "gtm"},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+    mission_id = created["mission"]["id"]
+    assert len(created["mission"]["work_items"]) == 4
+
+    recompiled = await gtm_plan_recompile(
+        {"mission_id": mission_id, "objective": "Promote Raven with a 14-day launch and content plan."},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+
+    assert len(recompiled["mission"]["work_items"]) == 6
+    assert recompiled["mission"]["plan"]["plan_version"] == 2
+
+
+async def test_plan_recompile_resets_usage_totals(service: GtmMissionService, tmp_path: Path) -> None:
+    created = await gtm_create(
+        {"title": "Promote Raven", "objective": "Refresh positioning.", "template_id": "gtm"},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+    mission_id = created["mission"]["id"]
+    item_id = created["mission"]["work_items"][0]["id"]
+    service.update_work_item(
+        mission_id,
+        item_id,
+        status="completed",
+        usage=UsageTotals(input_tokens=100, output_tokens=50, cost_usd=1.0),
+    )
+
+    recompiled = await gtm_plan_recompile(
+        {"mission_id": mission_id},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+
+    assert recompiled["mission"]["usage"] == {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+
+
+async def test_plan_recompile_refuses_while_a_work_item_is_running(
+    service: GtmMissionService, tmp_path: Path
+) -> None:
+    created = await gtm_create(
+        {"title": "Promote Raven", "objective": "Refresh positioning.", "template_id": "gtm"},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+    mission_id = created["mission"]["id"]
+    item_id = created["mission"]["work_items"][0]["id"]
+    service.update_work_item(mission_id, item_id, status="running")
+
+    with pytest.raises(ConfigValidationError, match="running"):
+        await gtm_plan_recompile({"mission_id": mission_id}, service=service, resolver=_resolver(tmp_path))
+
+
+async def test_plan_recompile_raises_for_a_missing_mission(service: GtmMissionService, tmp_path: Path) -> None:
+    with pytest.raises(ConfigValidationError):
+        await gtm_plan_recompile({"mission_id": "missing"}, service=service, resolver=_resolver(tmp_path))

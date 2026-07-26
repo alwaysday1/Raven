@@ -279,3 +279,59 @@ export interface GtmEvidenceScreenshot {
   captured_at: string;
   order: number;
 }
+
+export interface GtmBudgetPolicy {
+  max_cost_usd: number;
+  max_output_tokens: number;
+  max_tool_iterations: number;
+  max_wall_clock_seconds: number;
+}
+
+export interface GtmPlanNode {
+  id: string;
+  purpose: string;
+  skill_refs: string[];
+  execution_mode: "agent_loop" | "subagent" | "external_host" | "deterministic_tool";
+  model_profile?: string | null;
+  tool_policy: "none" | "read";
+  input_artifact_kinds: string[];
+  output_contract_kind: string;
+  timeout_seconds: number;
+  selection_reason: string;
+}
+
+export interface GtmPlanEdge {
+  source: string;
+  target: string;
+}
+
+export interface GtmMissionPlan {
+  mission_id: string;
+  plan_version: number;
+  recipe_id: string;
+  objective_summary: string;
+  required_artifact_kinds: string[];
+  nodes: GtmPlanNode[];
+  edges: GtmPlanEdge[];
+  budget: GtmBudgetPolicy;
+  approval_policy: string;
+  created_at: string;
+}
+
+export interface GtmSkillInvocation {
+  id: string;
+  work_item_id: string;
+  skill_id: string;
+  skill_version?: string | null;
+  content_digest: string;
+  host: GtmHostIdentity;
+  model?: string | null;
+  provider?: string | null;
+  tool_names: string[];
+  input_artifact_ids: string[];
+  output_artifact_ids: string[];
+  token_usage: GtmUsageTotals;
+  outcome: "running" | "success" | "partial" | "failed" | "cancelled";
+  started_at: string;
+  finished_at?: string | null;
+}
