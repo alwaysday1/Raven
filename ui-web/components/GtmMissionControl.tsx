@@ -299,7 +299,10 @@ function NodeCard({
   const latest = invocations[invocations.length - 1];
   const skillRef = latest?.skill_id ?? item.skill_refs[0] ?? copy.nodeSkillFallback;
   const version = latest?.skill_version ? `@${latest.skill_version}` : "";
-  const cost = invocations.reduce((total, row) => total + row.token_usage.cost_usd, 0);
+  const totals = invocations.reduce((sum, row) => ({
+    cost: sum.cost + row.token_usage.cost_usd,
+    tokens: sum.tokens + row.token_usage.input_tokens + row.token_usage.output_tokens
+  }), { cost: 0, tokens: 0 });
   const tools = latest?.tool_names ?? [];
   return <article className={`gtm-node gtm-status-${item.status}`}>
     <header>
@@ -317,11 +320,11 @@ function NodeCard({
       <div><dt>{copy.nodeTools}</dt><dd>{tools.length ? tools.join(", ") : copy.nodeToolsFallback}</dd></div>
       <div><dt>{copy.nodeContract}</dt><dd>{node?.output_contract_kind ?? copy.nodeContractFallback}</dd></div>
       <div><dt>{copy.nodeArtifacts}</dt><dd>{artifactCount}</dd></div>
-      <div><dt>{copy.nodeCost}</dt><dd>${cost.toFixed(2)}</dd></div>
+      <div><dt>{copy.nodeCost}</dt><dd>${totals.cost.toFixed(2)}</dd></div>
     </dl>
     <footer>
       <span>{item.status === "completed" ? <Check size={13} /> : item.status === "running" ? <Activity size={13} /> : <Clock3 size={13} />} {localizedStatus(item.status, locale)}</span>
-      <span>{formatTokens(item.usage.input_tokens + item.usage.output_tokens, locale)} tok</span>
+      <span>{formatTokens(totals.tokens, locale)} tok</span>
       {item.attempt > 0 && <span>{copy.nodeAttemptLabel} {item.attempt + 1}</span>}
     </footer>
   </article>;
