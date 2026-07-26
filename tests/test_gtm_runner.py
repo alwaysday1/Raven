@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from raven.gtm.models import Artifact, BudgetPolicy, HostIdentity
+from raven.gtm.contracts import contract_for_artifact_kind, validate_artifact
+from raven.gtm.models import BudgetPolicy, HostIdentity
 from raven.gtm.planner import MissionPlanner, plan_to_work_items
 from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.runner import RavenMissionRunner
@@ -177,10 +178,12 @@ async def test_standalone_runner_delivers_artifacts_and_proposes_candidate(tmp_p
     assert len(mission.artifacts) == 6
     assert mission.usage.input_tokens == 600
     assert mission.evaluations[-1].verdict == "pass"
-    assert mission.evaluations[-1].evaluator == "raven_independent_quality_gate"
+    assert mission.evaluations[-1].evaluator == "local/gtm-deliverable-judge"
     assert mission.evolutions[-1].status == "proposed"
     assert mission.capabilities == {}
-    assert all("https://example.test/evidence" in artifact.evidence for artifact in mission.artifacts)
+    produced = [artifact for artifact in mission.artifacts if artifact.kind != "launch_evaluation"]
+    assert all("https://example.test/evidence" in artifact.evidence for artifact in produced)
+    assert all(artifact.evidence for artifact in mission.artifacts)
     assert agent_loop.iteration_budgets == [5, 1, 1, 1, 1, 1]
     assert agent_loop.tool_modes == [True, False, False, False, False, False]
     assert agent_loop.output_budgets == [2048, 2048, 3072, 2048, 4096, 3072]
@@ -233,7 +236,7 @@ async def test_runner_repairs_incomplete_artifact_before_recording(tmp_path: Pat
     campaign = next(artifact for artifact in mission.artifacts if artifact.kind == "campaign_plan")
     invocation = next(row for row in mission.skill_invocations if row.id == campaign.producer_invocation_id)
     assert mission.status == "completed"
-    assert RavenMissionRunner._artifact_is_complete(campaign.content, campaign.kind)
+    assert validate_artifact(contract_for_artifact_kind(campaign.kind), campaign.content).ok
     assert any(
         conversation.endswith(f":invocation:{invocation.id}:repair") for conversation in agent_loop.conversations
     )
@@ -250,9 +253,28 @@ async def test_runner_does_not_propose_evolution_after_failed_review(tmp_path: P
     mission = service.get_mission(mission_id)
     assert mission.status == "completed"
     assert mission.evaluations[-1].verdict == "fail"
-    assert mission.evaluations[-1].metrics["independent_review_ratio"] == 1
+    assert mission.evaluations[-1].objective_coverage == 1.0
+    assert mission.evaluations[-1].missing_requirements == []
     assert mission.evolutions == []
     assert mission.capabilities == {}
+
+
+async def test_evaluation_work_item_completes_with_the_judge_verdict(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    item = next(entry for entry in mission.work_items if entry.plan_node_id == "evaluation")
+    evaluation = mission.evaluations[-1]
+    assert item.status == "completed"
+    assert item.summary == f"Verdict: {evaluation.verdict}."
+    assert item.model == "test-model"
+    assert item.usage.input_tokens == 100
+    assert next(row for row in mission.skill_invocations if row.work_item_id == item.id).skill_id == (
+        "local/gtm-deliverable-judge"
+    )
 
 
 async def test_node_timeout_fails_the_mission_and_closes_the_invocation(tmp_path: Path) -> None:
@@ -348,8 +370,8 @@ B
 C
 """
 
-    assert RavenMissionRunner._artifact_is_complete(complete)
-    assert not RavenMissionRunner._artifact_is_complete(truncated)
+    assert validate_artifact(contract_for_artifact_kind(None), complete).ok
+    assert not validate_artifact(contract_for_artifact_kind(None), truncated).ok
 
 
 def test_artifact_summary_skips_section_heading() -> None:
@@ -373,30 +395,6 @@ Risk.
 Review.
 """
 
-    assert RavenMissionRunner._artifact_is_complete(complete, "campaign_plan")
-    assert not RavenMissionRunner._artifact_is_complete(complete.replace("| D14 |", "| Later |"), "campaign_plan")
-
-
-def test_artifact_quality_recognizes_chinese_review_language() -> None:
-    artifact = Artifact(
-        kind="experiment_report",
-        title="Launch evaluation",
-        summary="独立质量评价",
-        content="""## Findings
-质量评价结论：通过。
-## Evidence and assumptions
-证据来源：https://example.test/evidence
-## Recommended actions
-建议继续验证。
-## Risks and uncertainty
-风险与假设仍需复核。
-## Next steps
-下一步进行回放测试。
-""",
-        producer_worker_id="worker_review",
-        evidence=["https://example.test/evidence"],
-    )
-
-    quality = RavenMissionRunner._artifact_quality(artifact)
-
-    assert quality == {"evidence": True, "actions": True, "risks": True, "structure": True}
+    contract = contract_for_artifact_kind("campaign_plan")
+    assert validate_artifact(contract, complete).ok
+    assert not validate_artifact(contract, complete.replace("| D14 |", "| Later |")).ok

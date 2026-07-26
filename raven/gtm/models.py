@@ -107,6 +107,15 @@ class EvaluationResult(StrictModel):
     score_after: float | None = None
     findings: list[str] = Field(default_factory=list)
     metrics: dict[str, float] = Field(default_factory=dict)
+    objective_coverage: float | None = None
+    evidence_quality: float | None = None
+    factuality: float | None = None
+    actionability: float | None = None
+    cost_efficiency: float | None = None
+    review_load: float | None = None
+    missing_requirements: list[str] = Field(default_factory=list)
+    unsupported_claims: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now)
 
 

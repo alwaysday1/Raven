@@ -12,12 +12,10 @@ from raven.config.paths import get_workspace_path
 from raven.gtm.contracts import (
     ArtifactContract,
     ContractReport,
-    contract_for_artifact_kind,
-    extract_review_verdict,
     get_contract,
-    is_review_artifact_kind,
     validate_artifact,
 )
+from raven.gtm.judge import IndependentJudge
 from raven.gtm.models import (
     Artifact,
     EvaluationResult,
@@ -26,6 +24,7 @@ from raven.gtm.models import (
     PlanNode,
     SkillInvocation,
     UsageTotals,
+    WorkItem,
 )
 from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
@@ -40,6 +39,7 @@ from raven.spine.message import ChatType, Source
 from raven.spine.turn import Origin, TurnRequest
 
 _URL_RE = re.compile(r"https?://[^\s<>)\]}'\"]+")
+_EVALUATION_NODE_ID = "evaluation"
 _TIER_TOOL_BUDGET = {"fast": 5, "balanced": 4, "premium": 3, "judge": 3}
 _REPAIR_MAX_OUTPUT_TOKENS = 3072
 _REPAIR_MAX_ITERATIONS = 2
@@ -131,18 +131,22 @@ class RavenMissionRunner:
             return
         self.service.set_mission_status(mission_id, "active", message="Raven started the mission execution.")
         nodes = {node.id: node for node in mission.plan.nodes}
-        completed = 0
         try:
             for item in self.service.get_mission(mission_id).work_items:
-                if item.status == "completed":
-                    completed += 1
+                if item.status == "completed" or self._is_evaluation_item(item):
                     continue
                 node = nodes.get(item.plan_node_id or item.role)
                 if node is None:
                     raise RuntimeError(f"work item {item.label} has no plan node")
                 await self._execute_node(mission_id, item.id, node)
-                completed += 1
-            self._evaluate_and_evolve(mission_id, mission.plan.recipe_id, completed)
+            evaluation = await IndependentJudge(
+                self.service,
+                self.agent_loop,
+                resolver=self.resolver,
+            ).evaluate(mission_id)
+            self._close_evaluation_item(mission_id, evaluation)
+            if evaluation.verdict == "pass":
+                self._propose_evolution(mission_id, mission.plan.recipe_id, evaluation)
             self.service.set_mission_status(
                 mission_id,
                 "completed",
@@ -161,11 +165,7 @@ class RavenMissionRunner:
             raise
         contract = get_contract(node.output_contract_kind)
         host = HostIdentity(platform="raven", label="Raven Agent Loop")
-        provider = getattr(
-            self.agent_loop.provider,
-            "provider_name",
-            type(self.agent_loop.provider).__name__,
-        )
+        provider = self._provider_name()
         self.service.configure_work_item_runtime(
             mission_id,
             item.id,
@@ -357,81 +357,55 @@ class RavenMissionRunner:
             self.service.update_work_item(mission_id, running.id, status="failed", summary=str(exc))
         self.service.set_mission_status(mission_id, "failed", message=f"Mission execution failed: {exc}")
 
-    def _evaluate_and_evolve(self, mission_id: str, capability: str, completed: int) -> None:
+    def _close_evaluation_item(self, mission_id: str, evaluation: EvaluationResult) -> None:
         mission = self.service.get_mission(mission_id)
-        total = len(mission.work_items)
-        artifact_ratio = len(mission.artifacts) / total if total else 0.0
-        completion_ratio = completed / total if total else 0.0
-        quality = [self._artifact_quality(artifact) for artifact in mission.artifacts]
-        evidence_ratio = self._metric_ratio(quality, "evidence")
-        action_ratio = self._metric_ratio(quality, "actions")
-        risk_ratio = self._metric_ratio(quality, "risks")
-        structure_ratio = self._metric_ratio(quality, "structure")
-        review_verdict = self._independent_review_verdict(mission)
-        review_ratio = float(review_verdict is not None)
-        raw_score = round(
-            completion_ratio * 0.15
-            + artifact_ratio * 0.15
-            + evidence_ratio * 0.2
-            + action_ratio * 0.15
-            + risk_ratio * 0.1
-            + structure_ratio * 0.1
-            + review_ratio * 0.15,
-            2,
-        )
-        metric_verdict = "pass" if raw_score >= 0.75 else "improve" if raw_score >= 0.5 else "fail"
-        if review_verdict == "fail":
-            verdict = "fail"
-            score = min(raw_score, 0.49)
-        elif review_verdict == "improve" or review_verdict is None:
-            verdict = "improve" if metric_verdict != "fail" else "fail"
-            score = min(raw_score, 0.74)
-        else:
-            verdict = metric_verdict
-            score = raw_score
-        findings = [
-            f"{completed} of {total} work items completed.",
-            f"{len(mission.artifacts)} durable artifacts were recorded.",
-            f"{round(evidence_ratio * 100)}% of artifacts contain traceable evidence or explicit evidence references.",
-            f"{round(action_ratio * 100)}% include concrete actions and {round(risk_ratio * 100)}% disclose risks or uncertainty.",
-        ]
-        missing_evidence = [
-            artifact.title for artifact, metrics in zip(mission.artifacts, quality, strict=True) if not metrics["evidence"]
-        ]
-        if missing_evidence:
-            findings.append(f"Evidence needs improvement in: {', '.join(missing_evidence)}.")
-        if review_ratio < 1.0:
-            findings.append("The independent review artifact does not state an explicit pass, improve, or fail verdict.")
-        else:
-            findings.append(f"The independent review verdict is {review_verdict}.")
-        evaluation = EvaluationResult(
-            evaluator="raven_independent_quality_gate",
-            verdict=verdict,
-            score_before=0.0,
-            score_after=score,
-            findings=findings,
-            metrics={
-                "completion_ratio": completion_ratio,
-                "artifact_ratio": artifact_ratio,
-                "evidence_ratio": evidence_ratio,
-                "action_ratio": action_ratio,
-                "risk_ratio": risk_ratio,
-                "structure_ratio": structure_ratio,
-                "independent_review_ratio": review_ratio,
-            },
-        )
-        self.service.record_evaluation(mission_id, evaluation)
-        if verdict != "pass":
+        item = next((entry for entry in mission.work_items if self._is_evaluation_item(entry)), None)
+        if item is None:
             return
-        from_version = mission.capabilities.get(capability, "v1")
-        proposal = EvolutionProposal(
-            capability=capability,
-            from_version=from_version,
-            to_version=self._next_version(from_version),
-            hypothesis="The verified execution pattern may improve future missions if it survives replay and canary evaluation.",
-            evidence=[evaluation.id, *[artifact.id for artifact in mission.artifacts]],
+        invocation = next(
+            (row for row in reversed(mission.skill_invocations) if row.work_item_id == item.id),
+            None,
         )
-        self.service.propose_evolution(mission_id, proposal)
+        if invocation is not None:
+            self.service.configure_work_item_runtime(
+                mission_id,
+                item.id,
+                model=invocation.model or self.agent_loop.model,
+                provider=invocation.provider or self._provider_name(),
+                assigned_host=invocation.host,
+            )
+        self.service.update_work_item(
+            mission_id,
+            item.id,
+            status="completed",
+            summary=f"Verdict: {evaluation.verdict}.",
+            usage=invocation.token_usage if invocation is not None else None,
+        )
+
+    def _propose_evolution(self, mission_id: str, capability: str, evaluation: EvaluationResult) -> None:
+        mission = self.service.get_mission(mission_id)
+        from_version = mission.capabilities.get(capability, "v1")
+        self.service.propose_evolution(
+            mission_id,
+            EvolutionProposal(
+                capability=capability,
+                from_version=from_version,
+                to_version=self._next_version(from_version),
+                hypothesis="The verified execution pattern may improve future missions if it survives replay and canary evaluation.",
+                evidence=[evaluation.id, *[artifact.id for artifact in mission.artifacts]],
+            ),
+        )
+
+    def _provider_name(self) -> str:
+        return getattr(
+            self.agent_loop.provider,
+            "provider_name",
+            type(self.agent_loop.provider).__name__,
+        )
+
+    @staticmethod
+    def _is_evaluation_item(item: WorkItem) -> bool:
+        return (item.plan_node_id or item.role) == _EVALUATION_NODE_ID
 
     @staticmethod
     def _iteration_budget(node: PlanNode, budget: Any) -> int:
@@ -450,50 +424,6 @@ class RavenMissionRunner:
         refs = list(input_artifact_ids)
         refs.extend(url.rstrip(".,;:!?") for url in _URL_RE.findall(content))
         return list(dict.fromkeys(refs))
-
-    @classmethod
-    def _artifact_quality(cls, artifact: Artifact) -> dict[str, bool]:
-        content = artifact.content.lower()
-        external_evidence = any(ref.startswith(("http://", "https://")) for ref in artifact.evidence)
-        linked_evidence = bool(artifact.evidence)
-        return {
-            "evidence": external_evidence
-            or linked_evidence
-            and cls._contains_any(content, ("evidence", "source", "assumption", "证据", "来源", "假设")),
-            "actions": cls._contains_any(
-                content,
-                ("recommended action", "recommendation", "next step", "action plan", "建议", "下一步", "行动", "动作"),
-            ),
-            "risks": cls._contains_any(
-                content,
-                ("risk", "uncertainty", "limitation", "assumption", "风险", "不确定", "局限", "假设"),
-            ),
-            "structure": cls._artifact_is_complete(artifact.content, artifact.kind),
-        }
-
-    @staticmethod
-    def _artifact_is_complete(content: str, artifact_kind: str | None = None) -> bool:
-        return validate_artifact(contract_for_artifact_kind(artifact_kind), content).ok
-
-    @staticmethod
-    def _contains_any(content: str, terms: tuple[str, ...]) -> bool:
-        return any(term in content for term in terms)
-
-    @staticmethod
-    def _metric_ratio(metrics: list[dict[str, bool]], key: str) -> float:
-        if not metrics:
-            return 0.0
-        return sum(1 for item in metrics if item[key]) / len(metrics)
-
-    @staticmethod
-    def _independent_review_verdict(mission: Any) -> str | None:
-        review = next(
-            (artifact for artifact in reversed(mission.artifacts) if is_review_artifact_kind(artifact.kind)),
-            None,
-        )
-        if review is None:
-            return None
-        return extract_review_verdict(review.content)
 
     @staticmethod
     def _summary(content: str) -> str:
