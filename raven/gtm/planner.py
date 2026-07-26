@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from raven.gtm.contracts import get_contract
+from raven.gtm.contracts import get_contract, wall_clock_timeout_seconds
 from raven.gtm.models import (
     BudgetPolicy,
     MissionPlan,
@@ -164,7 +164,7 @@ class MissionPlanner:
             input_artifact_kinds=input_kinds,
             output_contract_kind=contract.kind,
             retry_policy=RetryPolicy(),
-            timeout_seconds=min(budget.max_wall_clock_seconds, 900),
+            timeout_seconds=wall_clock_timeout_seconds(budget.max_wall_clock_seconds),
             selection_reason=reason,
         )
 

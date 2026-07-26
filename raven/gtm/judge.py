@@ -12,7 +12,9 @@ from raven.gtm.contracts import (
     contract_for_artifact_kind,
     extract_review_verdict,
     get_contract,
+    output_token_ceiling,
     validate_artifact,
+    wall_clock_timeout_seconds,
 )
 from raven.gtm.models import (
     Artifact,
@@ -31,7 +33,6 @@ from raven.spine.turn import Origin, TurnRequest
 _EVALUATION_CONTRACT_KIND = "launch_evaluation"
 _EVALUATION_NODE_ID = "evaluation"
 _JUDGE_TIMEOUT_SECONDS = 300
-_JUDGE_MAX_WALL_CLOCK_CAP = 900
 _DEFAULT_MAX_OUTPUT_TOKENS = 2048
 _ARTIFACT_EXCERPT = 6000
 _EVIDENCE_LIMIT = 20
@@ -160,21 +161,14 @@ class IndependentJudge:
         self.service.open_skill_invocation(mission_id, invocation)
         contract = get_contract(_EVALUATION_CONTRACT_KIND)
         # Bound the judge by the same mission budget the node path uses, rather than
-        # a bare constant: the timeout follows the node formula (planner.py) and the
-        # output ceiling is the larger of the mission budget and the contract floor
-        # (runner.py's _produce_artifact). A mission with no compiled plan keeps the
+        # a bare constant, via the shared contracts.py formulas (also used by
+        # planner.py and runner.py). A mission with no compiled plan keeps the
         # previous fixed defaults.
         timeout_seconds = (
-            min(budget.max_wall_clock_seconds, _JUDGE_MAX_WALL_CLOCK_CAP)
-            if budget is not None
-            else _JUDGE_TIMEOUT_SECONDS
+            wall_clock_timeout_seconds(budget.max_wall_clock_seconds) if budget is not None else _JUDGE_TIMEOUT_SECONDS
         )
         base_output_tokens = budget.max_output_tokens if budget is not None else _DEFAULT_MAX_OUTPUT_TOKENS
-        max_output_tokens = (
-            max(base_output_tokens, contract.max_output_tokens)
-            if contract.max_output_tokens is not None
-            else base_output_tokens
-        )
+        max_output_tokens = output_token_ceiling(base_output_tokens, contract)
         usage_sink: dict[str, Any] = {}
         text_sink: dict[str, str] = {}
         try:

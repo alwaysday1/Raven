@@ -9,7 +9,9 @@ from raven.gtm.contracts import (
     extract_review_verdict,
     get_contract,
     is_review_artifact_kind,
+    output_token_ceiling,
     validate_artifact,
+    wall_clock_timeout_seconds,
 )
 
 _SECTIONS = "\n\n".join(f"## {section.title()}\nBody." for section in REQUIRED_SECTIONS)
@@ -159,3 +161,21 @@ def test_strategy_review_contract_requires_sections_without_extra_validators() -
     assert contract.validator_refs == []
     assert contract.acceptance_rubric
     assert validate_artifact(contract, _SECTIONS).ok
+
+
+def test_output_token_ceiling_is_the_larger_of_the_base_and_the_contract_floor() -> None:
+    contract = get_contract("campaign_plan")
+    assert contract.max_output_tokens == 4096
+    assert output_token_ceiling(2048, contract) == 4096
+    assert output_token_ceiling(8192, contract) == 8192
+
+
+def test_output_token_ceiling_falls_back_to_the_base_when_the_contract_has_no_floor() -> None:
+    contract = get_contract("positioning_brief")
+    assert contract.max_output_tokens is None
+    assert output_token_ceiling(2048, contract) == 2048
+
+
+def test_wall_clock_timeout_seconds_caps_the_budget_allowance_at_900() -> None:
+    assert wall_clock_timeout_seconds(1800) == 900
+    assert wall_clock_timeout_seconds(300) == 300

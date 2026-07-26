@@ -192,6 +192,19 @@ def contract_for_artifact_kind(kind: str | None) -> ArtifactContract:
     return CONTRACTS[_STRUCTURAL_FALLBACK_KIND]
 
 
+_WALL_CLOCK_CAP_SECONDS = 900
+
+
+def wall_clock_timeout_seconds(max_wall_clock_seconds: int) -> int:
+    return min(max_wall_clock_seconds, _WALL_CLOCK_CAP_SECONDS)
+
+
+def output_token_ceiling(base_output_tokens: int, contract: ArtifactContract) -> int:
+    if contract.max_output_tokens is None:
+        return base_output_tokens
+    return max(base_output_tokens, contract.max_output_tokens)
+
+
 def validate_artifact(contract: ArtifactContract, content: str) -> ContractReport:
     headings = [line.lstrip("# ").strip().lower() for line in content.splitlines() if line.lstrip().startswith("#")]
     missing = [
@@ -216,5 +229,7 @@ __all__ = [
     "extract_review_verdict",
     "get_contract",
     "is_review_artifact_kind",
+    "output_token_ceiling",
     "validate_artifact",
+    "wall_clock_timeout_seconds",
 ]
