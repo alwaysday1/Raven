@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from raven.agent.tools.base import Tool
-from raven.gtm.models import EvidenceRecord
+from raven.gtm.models import FETCH_RETRIEVED_WITH_SUFFIX, EvidenceRecord
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import content_digest
 
@@ -74,7 +74,9 @@ class MarketSignalSearchTool(Tool):
     async def _fetch(self, url: str) -> str:
         raw = await self.fetch_tool.execute(url=url)
         text = _extract_fetched_text(raw)
-        record = self._record(url, title=url, excerpt=text, retrieved_with=f"{self.name}:fetch")
+        record = self._record(
+            url, title=url, excerpt=text, retrieved_with=f"{self.name}{FETCH_RETRIEVED_WITH_SUFFIX}"
+        )
         return (
             f"[{record.id}] {url}\n\n{text[:_EXCERPT_LIMIT]}\n\n"
             "Cite the evidence id and the complete URL for every claim you draw from this page."

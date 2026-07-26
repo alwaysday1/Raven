@@ -175,6 +175,13 @@ class MissionPlan(StrictModel):
     created_at: str = Field(default_factory=utc_now)
 
 
+FETCH_RETRIEVED_WITH_SUFFIX = ":fetch"
+
+
+def is_fetch_retrieval(retrieved_with: str) -> bool:
+    return retrieved_with.endswith(FETCH_RETRIEVED_WITH_SUFFIX)
+
+
 class EvidenceRecord(StrictModel):
     id: str = Field(default_factory=lambda: new_id("evidence"))
     source_url: str
@@ -225,6 +232,7 @@ __all__ = [
     "EvaluationResult",
     "EvidenceRecord",
     "EvolutionProposal",
+    "FETCH_RETRIEVED_WITH_SUFFIX",
     "GtmMission",
     "HostHandoff",
     "HostIdentity",
@@ -238,6 +246,7 @@ __all__ = [
     "UsageTotals",
     "WorkItem",
     "WorkItemStatus",
+    "is_fetch_retrieval",
     "new_id",
     "utc_now",
 ]

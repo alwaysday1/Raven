@@ -169,3 +169,14 @@ def test_search_gives_each_url_its_own_excerpt(tmp_path: Path) -> None:
     assert "alpha" not in beta.excerpt.lower()
     assert alpha.content_digest == content_digest(alpha.excerpt)
     assert beta.content_digest == content_digest(beta.excerpt)
+
+
+def test_repeated_url_cites_the_original_evidence_id(tmp_path: Path) -> None:
+    tool, service, mission_id = _tool(tmp_path)
+    first_output = asyncio.run(tool.execute(query="raven"))
+    second_output = asyncio.run(tool.execute(query="raven again"))
+    records = service.get_mission(mission_id).evidence_records
+    assert len(records) == 1
+    evidence_id = records[0].id
+    assert f"[{evidence_id}]" in first_output
+    assert f"[{evidence_id}]" in second_output

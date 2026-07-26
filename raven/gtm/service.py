@@ -15,9 +15,19 @@ from raven.gtm.models import (
     SkillInvocation,
     UsageTotals,
     WorkItem,
+    is_fetch_retrieval,
     utc_now,
 )
 from raven.gtm.store import GtmMissionStore, MissionNotFoundError
+
+
+def _supersedes(existing: EvidenceRecord, candidate: EvidenceRecord) -> bool:
+    candidate_is_fetch = is_fetch_retrieval(candidate.retrieved_with)
+    existing_is_fetch = is_fetch_retrieval(existing.retrieved_with)
+    if candidate_is_fetch != existing_is_fetch:
+        return candidate_is_fetch
+    return len(candidate.excerpt) > len(existing.excerpt)
+
 
 _EVOLUTION_TRANSITIONS = {
     "proposed": {"validated", "rejected"},
@@ -216,9 +226,10 @@ class GtmMissionService:
                 None,
             )
             if existing is not None:
-                if record.retrieved_with != existing.retrieved_with or len(record.excerpt) > len(existing.excerpt):
+                if _supersedes(existing, record):
                     existing.excerpt = record.excerpt
                     existing.content_digest = record.content_digest
+                    existing.retrieved_with = record.retrieved_with
                 return mission
             mission.evidence_records.append(record)
             mission.events.append(
