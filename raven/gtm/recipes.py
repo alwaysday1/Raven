@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from raven.gtm.models import StrictModel
+from raven.gtm.skill_install import PinnedSkill
 from raven.gtm.skills import SkillCatalogEntry
 
 ModelTier = Literal["fast", "balanced", "premium", "judge", "local"]
@@ -65,6 +66,13 @@ SKILL_CATALOG: dict[str, SkillCatalogEntry] = {
         trust_state="trusted",
     ),
 }
+
+
+# Empty: no third-party skill has been installed through the Skill Hub yet,
+# because no hub endpoint is configured in this environment
+# (config.skill_forge.router.hub resolves to endpoint=None). This dict is
+# where such an install's digest pin would be recorded once one exists.
+PINNED_SKILLS: dict[str, PinnedSkill] = {}
 
 
 RECIPES: dict[str, Recipe] = {
@@ -146,4 +154,13 @@ def get_recipe(recipe_id: str) -> Recipe:
         raise ValueError(f"unknown mission recipe: {recipe_id}") from exc
 
 
-__all__ = ["RECIPES", "SKILL_CATALOG", "ExecutionMode", "ModelTier", "NodeSpec", "Recipe", "get_recipe"]
+__all__ = [
+    "PINNED_SKILLS",
+    "RECIPES",
+    "SKILL_CATALOG",
+    "ExecutionMode",
+    "ModelTier",
+    "NodeSpec",
+    "Recipe",
+    "get_recipe",
+]

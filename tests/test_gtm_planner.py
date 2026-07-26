@@ -9,7 +9,8 @@ from raven.gtm.planner import (
     PlanCompilationError,
     plan_to_work_items,
 )
-from raven.gtm.recipes import RECIPES, SKILL_CATALOG, NodeSpec, Recipe
+from raven.gtm.recipes import PINNED_SKILLS, RECIPES, SKILL_CATALOG, NodeSpec, Recipe
+from raven.gtm.skill_install import PinnedSkill
 from raven.gtm.skills import SkillCatalogEntry, SkillResolver
 from raven.memory_engine.skill_local.registry import SkillRegistry
 
@@ -223,6 +224,22 @@ def test_identity_mismatch_fails_compilation_instead_of_being_treated_as_absent(
 
     with pytest.raises(PlanCompilationError, match="identity check"):
         planner.compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
+
+
+def test_pinned_skill_digest_mismatch_falls_back_to_next_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = _planner(tmp_path)
+    monkeypatch.setitem(
+        PINNED_SKILLS,
+        "local/gtm-content-plan",
+        PinnedSkill(qualified_id="local/gtm-content-plan", expected_digest="sha256:0000000000000000"),
+    )
+
+    plan = planner.compile(mission_id="mission_1", objective=_SEO_CONTENT_ONLY)
+
+    content = next(node for node in plan.nodes if node.id == "content")
+    assert content.skill_refs == ["local/gtm-campaign-plan"]
 
 
 def test_compile_wraps_unknown_recipe_id_in_plan_compilation_error(tmp_path: Path) -> None:

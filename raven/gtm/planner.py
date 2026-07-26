@@ -13,7 +13,8 @@ from raven.gtm.models import (
     RetryPolicy,
     WorkItem,
 )
-from raven.gtm.recipes import NodeSpec, get_recipe
+from raven.gtm.recipes import PINNED_SKILLS, NodeSpec, get_recipe
+from raven.gtm.skill_install import SkillPinMismatchError, verify_pinned_skill
 from raven.gtm.skills import (
     SkillDescriptor,
     SkillIdentityMismatchError,
@@ -227,7 +228,15 @@ class MissionPlanner:
             raise PlanCompilationError(f"skill {qualified_id} failed its identity check: {exc}") from exc
         except SkillResolutionError:
             return None
-        return descriptor if descriptor.qualified_id == qualified_id else None
+        if descriptor.qualified_id != qualified_id:
+            return None
+        pinned = PINNED_SKILLS.get(qualified_id)
+        if pinned is not None:
+            try:
+                verify_pinned_skill(self.resolver, pinned)
+            except SkillPinMismatchError:
+                return None
+        return descriptor
 
 
 def plan_to_work_items(plan: MissionPlan) -> list[WorkItem]:
