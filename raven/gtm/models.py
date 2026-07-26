@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 def utc_now() -> str:
@@ -133,6 +133,15 @@ class MissionEvent(StrictModel):
 
 
 class GtmMission(StrictModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_workers_key(cls, data: Any) -> Any:
+        # Missions persisted before the work-item rename stored this list under "workers".
+        if isinstance(data, dict) and "workers" in data and "work_items" not in data:
+            data = dict(data)
+            data["work_items"] = data.pop("workers")
+        return data
+
     id: str = Field(default_factory=lambda: new_id("mission"))
     title: str
     objective: str

@@ -80,7 +80,7 @@ class GtmMissionStore:
             missions = self._load()
             missions, result = fn(missions)
             payload = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "missions": [mission.model_dump(mode="json") for mission in missions],
             }
             tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")

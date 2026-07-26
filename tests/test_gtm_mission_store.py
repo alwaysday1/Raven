@@ -9,6 +9,7 @@ from raven.gtm import (
     Artifact,
     EvaluationResult,
     EvolutionProposal,
+    GtmMission,
     GtmMissionService,
     GtmMissionStore,
     HostIdentity,
@@ -222,3 +223,124 @@ def test_store_loads_missions_without_skill_invocations(tmp_path) -> None:
     )
     mission = GtmMissionStore(path).get("mission_legacy")
     assert mission.skill_invocations == []
+
+
+def _legacy_worker(**overrides) -> dict:
+    payload = {
+        "id": "worker_legacy001",
+        "role": "researcher",
+        "label": "Researcher",
+        "task": "Collect evidence.",
+        "model_tier": "fast",
+        "model": "test-model",
+        "provider": "test-provider",
+        "status": "completed",
+        "summary": "Done.",
+        "usage": {"input_tokens": 10, "output_tokens": 5, "cost_usd": 0.01},
+        "created_at": "2026-07-01T00:00:00+00:00",
+        "started_at": "2026-07-01T00:00:01+00:00",
+        "completed_at": "2026-07-01T00:00:02+00:00",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _legacy_mission_payload(mission_id: str) -> dict:
+    return {
+        "id": mission_id,
+        "title": "Legacy Mission",
+        "objective": "Legacy objective.",
+        "brand": "Raven",
+        "leader": {"platform": "raven", "label": "Raven"},
+        "workers": [_legacy_worker()],
+        "created_at": "2026-07-01T00:00:00+00:00",
+        "updated_at": "2026-07-01T00:00:00+00:00",
+    }
+
+
+def test_store_migrates_legacy_workers_key_on_load(tmp_path: Path) -> None:
+    path = tmp_path / "missions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "missions": [_legacy_mission_payload("mission_legacy_workers")],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mission = GtmMissionStore(path).get("mission_legacy_workers")
+
+    assert len(mission.work_items) == 1
+    work_item = mission.work_items[0]
+    assert work_item.attempt == 0
+    assert work_item.skill_refs == []
+    assert work_item.plan_node_id is None
+    assert work_item.assigned_host is None
+
+
+def test_store_list_loads_legacy_and_current_missions_together(tmp_path: Path) -> None:
+    path = tmp_path / "missions.json"
+    current_mission = {
+        "id": "mission_current",
+        "title": "Current Mission",
+        "objective": "Current objective.",
+        "brand": "Raven",
+        "leader": {"platform": "raven", "label": "Raven"},
+        "work_items": [],
+        "created_at": "2026-07-02T00:00:00+00:00",
+        "updated_at": "2026-07-02T00:00:00+00:00",
+    }
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "missions": [_legacy_mission_payload("mission_legacy_workers2"), current_mission],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    missions = {mission.id: mission for mission in GtmMissionStore(path).list()}
+
+    assert set(missions) == {"mission_legacy_workers2", "mission_current"}
+    assert len(missions["mission_legacy_workers2"].work_items) == 1
+    assert missions["mission_current"].work_items == []
+
+
+def test_store_rewrites_legacy_workers_key_and_bumps_schema_version(tmp_path: Path) -> None:
+    path = tmp_path / "missions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "missions": [_legacy_mission_payload("mission_legacy_rewrite")],
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = GtmMissionStore(path)
+
+    store.mutate("mission_legacy_rewrite", lambda mission: mission)
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 2
+    raw_mission = raw["missions"][0]
+    assert "work_items" in raw_mission
+    assert "workers" not in raw_mission
+
+
+def test_legacy_workers_validator_does_not_mutate_caller_dict() -> None:
+    payload = {
+        "title": "Legacy Mission",
+        "objective": "Legacy objective.",
+        "brand": "Raven",
+        "leader": {"platform": "raven", "label": "Raven"},
+        "workers": [_legacy_worker()],
+    }
+
+    GtmMission.model_validate(payload)
+
+    assert "workers" in payload
+    assert "work_items" not in payload
