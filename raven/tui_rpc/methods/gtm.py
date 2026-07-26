@@ -13,6 +13,7 @@ from raven.gtm.models import BudgetPolicy, HostIdentity
 from raven.gtm.planner import MissionPlanner, PlanCompilationError, plan_to_work_items
 from raven.gtm.runner import AgentLoopFactory, RavenMissionRunner, default_resolver
 from raven.gtm.service import GtmMissionService
+from raven.gtm.skills import SkillResolver
 from raven.gtm.store import MissionNotFoundError
 from raven.gtm.templates import get_template, list_templates
 from raven.tui_rpc.errors import ConfigValidationError
@@ -110,7 +111,12 @@ def _required_text(params: dict, name: str) -> str:
     return value.strip()
 
 
-async def gtm_create(params: dict, *, service: GtmMissionService | None = None) -> dict:
+async def gtm_create(
+    params: dict,
+    *,
+    service: GtmMissionService | None = None,
+    resolver: SkillResolver | None = None,
+) -> dict:
     title = _required_text(params, "title")
     objective = _required_text(params, "objective")
     template_id = _required_text(params, "template_id")
@@ -156,7 +162,7 @@ async def gtm_create(params: dict, *, service: GtmMissionService | None = None) 
         },
     )
     try:
-        plan = MissionPlanner(default_resolver()).compile(
+        plan = MissionPlanner(resolver or default_resolver()).compile(
             mission_id=mission.id,
             objective=objective,
             recipe_id=recipe_id,

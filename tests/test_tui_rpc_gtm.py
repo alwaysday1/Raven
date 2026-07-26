@@ -7,8 +7,11 @@ import pytest
 
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.evidence import GtmEvidenceStore
+from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
+from raven.gtm.skills import SkillResolver
 from raven.gtm.store import GtmMissionStore
+from raven.memory_engine.skill_local.registry import SkillRegistry
 from raven.tui_rpc.errors import ConfigValidationError
 from raven.tui_rpc.methods.gtm import (
     gtm_activity_list,
@@ -21,6 +24,15 @@ from raven.tui_rpc.methods.gtm import (
     gtm_list,
     gtm_templates,
 )
+
+_BUILTIN_SKILLS = Path("raven/memory_engine/skills")
+
+
+def _resolver(tmp_path: Path) -> SkillResolver:
+    return SkillResolver(
+        SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS),
+        catalog=SKILL_CATALOG,
+    )
 
 
 @pytest.fixture
@@ -62,7 +74,9 @@ async def test_gtm_rpc_rejects_invalid_params(service: GtmMissionService) -> Non
         await gtm_demo_advance({"mission_id": "missing", "steps": 0}, service=service)
 
 
-async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(service: GtmMissionService) -> None:
+async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(
+    service: GtmMissionService, tmp_path: Path
+) -> None:
     templates = await gtm_templates({})
     created = await gtm_create(
         {
@@ -71,6 +85,7 @@ async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(service: Gt
             "template_id": "gtm",
         },
         service=service,
+        resolver=_resolver(tmp_path),
     )
 
     assert {item["id"] for item in templates["templates"]} == {"gtm", "ai_science", "research"}
@@ -81,7 +96,33 @@ async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(service: Gt
     assert created["mission"]["metadata"]["max_tool_iterations"] == 5
 
 
-async def test_gtm_rpc_rejects_invalid_worker_timeout(service: GtmMissionService) -> None:
+async def test_gtm_create_uses_the_injected_resolver_not_the_default_one(
+    service: GtmMissionService, tmp_path: Path
+) -> None:
+    blocked_catalog = {
+        qualified_id: entry.model_copy(update={"trust_state": "blocked"})
+        for qualified_id, entry in SKILL_CATALOG.items()
+    }
+    resolver = SkillResolver(
+        SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS),
+        catalog=blocked_catalog,
+    )
+
+    with pytest.raises(ConfigValidationError, match="no installed candidate skill"):
+        await gtm_create(
+            {
+                "title": "Promote Raven",
+                "objective": "Build and execute a launch plan.",
+                "template_id": "gtm",
+            },
+            service=service,
+            resolver=resolver,
+        )
+
+    assert all(mission.plan is None for mission in service.list_missions())
+
+
+async def test_gtm_rpc_rejects_invalid_worker_timeout(service: GtmMissionService, tmp_path: Path) -> None:
     with pytest.raises(ConfigValidationError, match="worker_timeout_seconds"):
         await gtm_create(
             {
@@ -91,10 +132,11 @@ async def test_gtm_rpc_rejects_invalid_worker_timeout(service: GtmMissionService
                 "worker_timeout_seconds": 0,
             },
             service=service,
+            resolver=_resolver(tmp_path),
         )
 
 
-async def test_gtm_rpc_rejects_invalid_tool_iteration_budget(service: GtmMissionService) -> None:
+async def test_gtm_rpc_rejects_invalid_tool_iteration_budget(service: GtmMissionService, tmp_path: Path) -> None:
     with pytest.raises(ConfigValidationError, match="max_tool_iterations"):
         await gtm_create(
             {
@@ -104,6 +146,7 @@ async def test_gtm_rpc_rejects_invalid_tool_iteration_budget(service: GtmMission
                 "max_tool_iterations": 0,
             },
             service=service,
+            resolver=_resolver(tmp_path),
         )
 
 
@@ -150,6 +193,7 @@ async def test_gtm_rpc_reads_sanitized_mission_activity(service: GtmMissionServi
             "template_id": "gtm",
         },
         service=service,
+        resolver=_resolver(tmp_path),
     )
 
     result = await gtm_activity_list(
