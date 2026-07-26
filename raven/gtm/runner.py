@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from raven.gtm.contracts import extract_review_verdict, get_contract, validate_artifact
 from raven.gtm.models import Artifact, EvaluationResult, EvolutionProposal, UsageTotals
 from raven.gtm.service import GtmMissionService
 from raven.gtm.templates import get_template
@@ -14,13 +15,6 @@ from raven.spine.message import ChatType, Source
 from raven.spine.turn import Origin, TurnRequest
 
 
-_REQUIRED_ARTIFACT_HEADINGS = (
-    "findings",
-    "evidence and assumptions",
-    "recommended actions",
-    "risks and uncertainty",
-    "next steps",
-)
 _REVIEW_ARTIFACT_KINDS = {"experiment_report", "evidence_evaluation", "reproducibility_report"}
 
 
@@ -427,30 +421,13 @@ class RavenMissionRunner:
 
     @classmethod
     def _artifact_is_complete(cls, content: str, artifact_kind: str | None = None) -> bool:
-        headings = [line.lstrip("# ").strip().lower() for line in content.splitlines() if line.lstrip().startswith("#")]
-        if not all(any(heading.startswith(required) for heading in headings) for required in _REQUIRED_ARTIFACT_HEADINGS):
-            return False
-        if artifact_kind == "campaign_plan":
-            lowered = content.lower()
-            days = {int(value) for value in re.findall(r"\bday\s*([1-9]|1[0-4])\b", lowered)}
-            days.update(int(value) for value in re.findall(r"第\s*([1-9]|1[0-4])\s*天", content))
-            if re.search(r"(?im)^\|\s*day\s*\|", content):
-                days.update(int(value) for value in re.findall(r"(?im)^\|\s*d?([1-9]|1[0-4])\s*\|", content))
-            return days == set(range(1, 15)) and all(
-                cls._contains_any(lowered, terms)
-                for terms in (
-                    ("owner", "负责人"),
-                    ("channel", "渠道"),
-                    ("metric", "指标"),
-                    ("pr", "kol"),
-                    ("b2b",),
-                    ("seo", "geo"),
-                    ("cro",),
-                )
-            )
         if artifact_kind in _REVIEW_ARTIFACT_KINDS:
-            return cls._extract_review_verdict(content) is not None
-        return True
+            contract = get_contract("launch_evaluation")
+        elif artifact_kind == "campaign_plan":
+            contract = get_contract("campaign_plan")
+        else:
+            contract = get_contract("positioning_brief")
+        return validate_artifact(contract, content).ok
 
     @staticmethod
     def _contains_any(content: str, terms: tuple[str, ...]) -> bool:
@@ -478,18 +455,7 @@ class RavenMissionRunner:
 
     @classmethod
     def _extract_review_verdict(cls, content: str) -> str | None:
-        content = content.lower()
-        match = re.search(r"verdict\s*[:：]\s*(pass|improve|fail)\b", content)
-        if match is not None:
-            return match.group(1)
-        for verdict, terms in {
-            "pass": ("结论：通过", "结论:通过"),
-            "improve": ("结论：需改进", "结论:需改进"),
-            "fail": ("结论：失败", "结论:失败"),
-        }.items():
-            if cls._contains_any(content, terms):
-                return verdict
-        return None
+        return extract_review_verdict(content)
 
     @staticmethod
     def _summary(content: str) -> str:

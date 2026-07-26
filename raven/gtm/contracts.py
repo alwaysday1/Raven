@@ -1,0 +1,160 @@
+"""Declarative artifact contracts and the deterministic validators that check them."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+from raven.gtm.models import StrictModel
+
+REQUIRED_SECTIONS = (
+    "findings",
+    "evidence and assumptions",
+    "recommended actions",
+    "risks and uncertainty",
+    "next steps",
+)
+
+_URL_RE = re.compile(r"https?://[^\s<>)\]}'\"]+")
+_VERDICT_RE = re.compile(r"verdict\s*[:：]\s*(pass|improve|fail)\b")
+_DAY_TABLE_ROW_RE = re.compile(r"(?im)^\|\s*d(?:ay)?\s*([1-9]|1[0-4])\s*\|")
+_DAY_PROSE_RE = re.compile(r"\bday\s*([1-9]|1[0-4])\b")
+_DAY_ZH_RE = re.compile(r"第\s*([1-9]|1[0-4])\s*天")
+_CAMPAIGN_TERMS = (
+    ("owner", "负责人"),
+    ("channel", "渠道"),
+    ("metric", "指标"),
+    ("pr", "kol"),
+    ("b2b",),
+    ("seo", "geo"),
+    ("cro",),
+)
+_ZH_VERDICTS = {
+    "pass": ("结论：通过", "结论:通过"),
+    "improve": ("结论：需改进", "结论:需改进"),
+    "fail": ("结论：失败", "结论:失败"),
+}
+
+
+class ArtifactContract(StrictModel):
+    kind: str
+    title: str
+    schema_version: str = "1"
+    required_sections: list[str]
+    evidence_required: bool = True
+    validator_refs: list[str] = []
+    acceptance_rubric: list[str] = []
+
+
+class ContractReport(StrictModel):
+    ok: bool
+    missing_sections: list[str] = []
+    failed_validators: list[str] = []
+
+
+def extract_review_verdict(content: str) -> str | None:
+    lowered = content.lower()
+    match = _VERDICT_RE.search(lowered)
+    if match is not None:
+        return match.group(1)
+    for verdict, terms in _ZH_VERDICTS.items():
+        if any(term in content for term in terms):
+            return verdict
+    return None
+
+
+def _validate_campaign_day_table(content: str) -> bool:
+    lowered = content.lower()
+    days = {int(value) for value in _DAY_PROSE_RE.findall(lowered)}
+    days.update(int(value) for value in _DAY_ZH_RE.findall(content))
+    days.update(int(value) for value in _DAY_TABLE_ROW_RE.findall(content))
+    if days != set(range(1, 15)):
+        return False
+    return all(any(term in lowered for term in terms) for terms in _CAMPAIGN_TERMS)
+
+
+def _validate_review_verdict(content: str) -> bool:
+    return extract_review_verdict(content) is not None
+
+
+def _validate_source_urls(content: str) -> bool:
+    return bool(_URL_RE.search(content))
+
+
+VALIDATORS: dict[str, Callable[[str], bool]] = {
+    "campaign_day_table": _validate_campaign_day_table,
+    "review_verdict": _validate_review_verdict,
+    "source_urls": _validate_source_urls,
+}
+
+
+def _contract(kind: str, title: str, *, validators: list[str] | None = None, rubric: list[str] | None = None) -> ArtifactContract:
+    return ArtifactContract(
+        kind=kind,
+        title=title,
+        required_sections=list(REQUIRED_SECTIONS),
+        validator_refs=validators or [],
+        acceptance_rubric=rubric or [],
+    )
+
+
+CONTRACTS: dict[str, ArtifactContract] = {
+    "market_signal_report": _contract(
+        "market_signal_report",
+        "Market signal report",
+        validators=["source_urls"],
+        rubric=["Every factual claim carries a complete source URL or is labelled an assumption."],
+    ),
+    "positioning_brief": _contract(
+        "positioning_brief",
+        "Positioning brief",
+        rubric=["Positioning is differentiated against a named alternative."],
+    ),
+    "campaign_plan": _contract(
+        "campaign_plan",
+        "Campaign execution plan",
+        validators=["campaign_day_table"],
+        rubric=["The 14-day table names an owner, channel, and success metric for every day."],
+    ),
+    "content_plan": _contract(
+        "content_plan",
+        "Content and SEO plan",
+        rubric=["Each content asset names its channel, audience, and measurement."],
+    ),
+    "launch_evaluation": _contract(
+        "launch_evaluation",
+        "Launch evaluation",
+        validators=["review_verdict"],
+        rubric=["States pass, improve, or fail against the mission objective, not artifact formatting."],
+    ),
+}
+
+
+def get_contract(kind: str) -> ArtifactContract:
+    try:
+        return CONTRACTS[kind]
+    except KeyError as exc:
+        raise ValueError(f"unknown artifact contract: {kind}") from exc
+
+
+def validate_artifact(contract: ArtifactContract, content: str) -> ContractReport:
+    headings = [line.lstrip("# ").strip().lower() for line in content.splitlines() if line.lstrip().startswith("#")]
+    missing = [
+        section
+        for section in contract.required_sections
+        if not any(heading.startswith(section) for heading in headings)
+    ]
+    failed = [ref for ref in contract.validator_refs if not VALIDATORS[ref](content)]
+    return ContractReport(ok=not missing and not failed, missing_sections=missing, failed_validators=failed)
+
+
+__all__ = [
+    "CONTRACTS",
+    "REQUIRED_SECTIONS",
+    "VALIDATORS",
+    "ArtifactContract",
+    "ContractReport",
+    "extract_review_verdict",
+    "get_contract",
+    "validate_artifact",
+]

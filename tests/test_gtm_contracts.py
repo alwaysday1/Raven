@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import pytest
+
+from raven.gtm.contracts import (
+    REQUIRED_SECTIONS,
+    ArtifactContract,
+    extract_review_verdict,
+    get_contract,
+    validate_artifact,
+)
+
+_SECTIONS = "\n\n".join(f"## {section.title()}\nBody." for section in REQUIRED_SECTIONS)
+
+
+def _campaign_body() -> str:
+    rows = "\n".join(f"| Day {day} | Owner | Channel | Deliverable | CTA | Metric |" for day in range(1, 15))
+    return (
+        "## Findings\nSignal.\n\n"
+        "## Evidence and assumptions\nSource: https://example.test/a\n\n"
+        "## Recommended actions\n"
+        "| Day | Owner | Channel | Deliverable | CTA | Success metric |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        f"{rows}\n"
+        "PR/KOL and B2B outreach, SEO/GEO, and CRO experiments.\n\n"
+        "## Risks and uncertainty\nAssumption holds.\n\n"
+        "## Next steps\nReview weekly."
+    )
+
+
+def test_complete_artifact_passes_its_contract() -> None:
+    report = validate_artifact(get_contract("positioning_brief"), _SECTIONS)
+    assert report.ok
+    assert report.missing_sections == []
+    assert report.failed_validators == []
+
+
+def test_missing_section_is_reported_by_name() -> None:
+    body = "## Findings\nOnly one section."
+    report = validate_artifact(get_contract("positioning_brief"), body)
+    assert not report.ok
+    assert "next steps" in report.missing_sections
+
+
+def test_campaign_plan_requires_the_full_day_table() -> None:
+    assert validate_artifact(get_contract("campaign_plan"), _campaign_body()).ok
+    short = _campaign_body().replace("| Day 14 | Owner | Channel | Deliverable | CTA | Metric |\n", "")
+    report = validate_artifact(get_contract("campaign_plan"), short)
+    assert not report.ok
+    assert "campaign_day_table" in report.failed_validators
+
+
+def test_review_artifact_requires_an_explicit_verdict() -> None:
+    without = _SECTIONS
+    report = validate_artifact(get_contract("launch_evaluation"), without)
+    assert "review_verdict" in report.failed_validators
+    with_verdict = _SECTIONS.replace("## Findings\nBody.", "## Findings\nVerdict: pass. Delivered.")
+    assert validate_artifact(get_contract("launch_evaluation"), with_verdict).ok
+
+
+def test_extract_review_verdict_handles_english_and_chinese() -> None:
+    assert extract_review_verdict("Verdict: improve. more work") == "improve"
+    assert extract_review_verdict("结论：通过") == "pass"
+    assert extract_review_verdict("no verdict here") is None
+
+
+def test_source_urls_validator_flags_unsourced_evidence() -> None:
+    contract = ArtifactContract(
+        kind="test_kind",
+        title="Test",
+        required_sections=list(REQUIRED_SECTIONS),
+        validator_refs=["source_urls"],
+    )
+    assert not validate_artifact(contract, _SECTIONS).ok
+    assert validate_artifact(contract, f"{_SECTIONS}\n\nSee https://example.test/x").ok
+
+
+def test_unknown_contract_kind_raises() -> None:
+    with pytest.raises(ValueError, match="unknown artifact contract"):
+        get_contract("not_a_kind")
