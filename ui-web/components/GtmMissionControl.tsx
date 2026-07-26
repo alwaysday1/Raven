@@ -110,7 +110,12 @@ const COPY = {
     nodeTools: "Tools",
     nodeContract: "Contract",
     nodeArtifacts: "Artifacts",
-    nodeCost: "Cost"
+    nodeCost: "Cost",
+    nodeSkillFallback: "unresolved",
+    nodeHostFallback: "unassigned",
+    nodeToolsFallback: "none",
+    nodeContractFallback: "unknown",
+    nodeAttemptLabel: "attempt"
   },
   zh: {
     artifacts: "成果",
@@ -180,7 +185,12 @@ const COPY = {
     nodeTools: "工具",
     nodeContract: "契约",
     nodeArtifacts: "成果",
-    nodeCost: "成本"
+    nodeCost: "成本",
+    nodeSkillFallback: "未解析",
+    nodeHostFallback: "未分配",
+    nodeToolsFallback: "无",
+    nodeContractFallback: "未知",
+    nodeAttemptLabel: "尝试"
   }
 } as const;
 
@@ -287,7 +297,7 @@ function NodeCard({
   artifactCount: number;
 }) {
   const latest = invocations[invocations.length - 1];
-  const skillRef = latest?.skill_id ?? item.skill_refs[0] ?? "unresolved";
+  const skillRef = latest?.skill_id ?? item.skill_refs[0] ?? copy.nodeSkillFallback;
   const version = latest?.skill_version ? `@${latest.skill_version}` : "";
   const cost = invocations.reduce((total, row) => total + row.token_usage.cost_usd, 0);
   const tools = latest?.tool_names ?? [];
@@ -302,17 +312,17 @@ function NodeCard({
     </header>
     <p>{item.summary ?? node?.purpose ?? item.task}</p>
     <dl className="gtm-node-facts">
-      <div><dt>{copy.nodeHost}</dt><dd>{latest?.host.label ?? item.assigned_host?.label ?? "unassigned"}</dd></div>
+      <div><dt>{copy.nodeHost}</dt><dd>{latest?.host.label ?? item.assigned_host?.label ?? copy.nodeHostFallback}</dd></div>
       <div><dt>{copy.nodeModel}</dt><dd>{latest?.model ?? item.model}</dd></div>
-      <div><dt>{copy.nodeTools}</dt><dd>{tools.length ? tools.join(", ") : "none"}</dd></div>
-      <div><dt>{copy.nodeContract}</dt><dd>{node?.output_contract_kind ?? "unknown"}</dd></div>
+      <div><dt>{copy.nodeTools}</dt><dd>{tools.length ? tools.join(", ") : copy.nodeToolsFallback}</dd></div>
+      <div><dt>{copy.nodeContract}</dt><dd>{node?.output_contract_kind ?? copy.nodeContractFallback}</dd></div>
       <div><dt>{copy.nodeArtifacts}</dt><dd>{artifactCount}</dd></div>
       <div><dt>{copy.nodeCost}</dt><dd>${cost.toFixed(2)}</dd></div>
     </dl>
     <footer>
       <span>{item.status === "completed" ? <Check size={13} /> : item.status === "running" ? <Activity size={13} /> : <Clock3 size={13} />} {localizedStatus(item.status, locale)}</span>
       <span>{formatTokens(item.usage.input_tokens + item.usage.output_tokens, locale)} tok</span>
-      {item.attempt > 0 && <span>attempt {item.attempt + 1}</span>}
+      {item.attempt > 0 && <span>{copy.nodeAttemptLabel} {item.attempt + 1}</span>}
     </footer>
   </article>;
 }
