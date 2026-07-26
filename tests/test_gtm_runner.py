@@ -154,6 +154,20 @@ class _StallingAgentLoop(_AgentLoop):
         await asyncio.sleep(30)
 
 
+class _BillingThenStallingAgentLoop(_AgentLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        del req, emit, drain
+        kwargs["usage_sink"].update({"prompt_tokens": 256, "completion_tokens": 4096, "cost_usd": 0.12})
+        await asyncio.sleep(30)
+
+
+class _BillingUnrepairableAgentLoop(_AgentLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        del req, emit, drain
+        kwargs["usage_sink"].update({"prompt_tokens": 10, "completion_tokens": 5, "cost_usd": 0.001})
+        kwargs["text_sink"]["text"] = "## Findings\nIncomplete draft."
+
+
 class _ExplodingJudgeAgentLoop(_AgentLoop):
     async def run_turn(self, req, emit, drain, **kwargs):
         if req.source.sender_id == "evaluation":
@@ -402,6 +416,39 @@ async def test_node_timeout_fails_the_mission_and_closes_the_invocation(tmp_path
     assert "exceeded the 1-second execution limit" in (mission.work_items[0].summary or "")
     assert [row.outcome for row in mission.skill_invocations] == ["failed"]
     assert mission.artifacts == []
+
+
+async def test_timed_out_node_bills_the_tokens_it_burned(tmp_path: Path) -> None:
+    agent_loop = _fresh(_BillingThenStallingAgentLoop())
+    service, mission_id = _planned(tmp_path, budget=BudgetPolicy(max_wall_clock_seconds=1))
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    item = mission.work_items[0]
+    row = next(entry for entry in mission.skill_invocations if entry.work_item_id == item.id)
+    assert row.outcome == "failed"
+    assert (row.token_usage.input_tokens, row.token_usage.output_tokens) == (256, 4096)
+    assert row.token_usage.cost_usd == 0.12
+    assert (item.usage.input_tokens, item.usage.output_tokens) == (256, 4096)
+    assert (mission.usage.input_tokens, mission.usage.output_tokens) == (256, 4096)
+    assert mission.usage.cost_usd == 0.12
+
+
+async def test_unrepairable_node_bills_the_draft_and_the_repair_turn(tmp_path: Path) -> None:
+    agent_loop = _fresh(_BillingUnrepairableAgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    item = mission.work_items[0]
+    row = next(entry for entry in mission.skill_invocations if entry.work_item_id == item.id)
+    assert row.outcome == "failed"
+    assert "fails contract" in (item.summary or "")
+    assert (row.token_usage.input_tokens, row.token_usage.output_tokens) == (20, 10)
+    assert (item.usage.input_tokens, item.usage.output_tokens) == (20, 10)
+    assert (mission.usage.input_tokens, mission.usage.output_tokens) == (20, 10)
 
 
 async def test_unresolvable_skill_marks_the_work_item_failed_with_the_skill_name(tmp_path: Path) -> None:

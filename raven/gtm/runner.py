@@ -197,19 +197,31 @@ class RavenMissionRunner:
         )
         self.service.open_skill_invocation(mission_id, invocation)
         tool_sink: list[str] = []
+        usage_sink: dict[str, Any] = {}
         try:
-            content, usage = await self._produce_artifact(
-                mission_id, node, descriptor, contract, invocation, tool_sink
+            content = await self._produce_artifact(
+                mission_id, node, descriptor, contract, invocation, usage_sink, tool_sink
             )
         except Exception as exc:
+            # A node that burned tokens before failing still owes them to the
+            # ledger, so the sink is owned here rather than inside the turn.
+            failed_usage = self._usage_totals(usage_sink)
             self.service.close_skill_invocation(
                 mission_id,
                 invocation.id,
                 outcome="failed",
+                token_usage=failed_usage,
                 tool_names=self._called_tools(tool_sink),
             )
-            self.service.update_work_item(mission_id, item.id, status="failed", summary=str(exc))
+            self.service.update_work_item(
+                mission_id,
+                item.id,
+                status="failed",
+                summary=str(exc),
+                usage=failed_usage,
+            )
             raise
+        usage = self._usage_totals(usage_sink)
         artifact = Artifact(
             kind=contract.kind,
             title=contract.title,
@@ -243,14 +255,14 @@ class RavenMissionRunner:
         descriptor: SkillDescriptor,
         contract: ArtifactContract,
         invocation: SkillInvocation,
+        usage_sink: dict[str, Any],
         tool_sink: list[str],
-    ) -> tuple[str, UsageTotals]:
+    ) -> str:
         mission = self.service.get_mission(mission_id)
         budget = mission.plan.budget if mission.plan is not None else None
         base_output_tokens = budget.max_output_tokens if budget is not None else 2048
         max_output_tokens = output_token_ceiling(base_output_tokens, contract)
         max_iterations = self._iteration_budget(node, budget)
-        usage_sink: dict[str, Any] = {}
         text_sink: dict[str, str] = {}
         await self._run_turn(
             mission_id=mission_id,
@@ -299,16 +311,12 @@ class RavenMissionRunner:
                 max_output_tokens=min(max_output_tokens, _REPAIR_MAX_OUTPUT_TOKENS),
                 timeout_seconds=node.timeout_seconds,
             )
+            self._merge_usage(usage_sink, repair_usage)
             repaired = repair_text.get("text", "").strip()
             if not repaired or not validate_artifact(contract, repaired).ok:
                 raise RuntimeError(f"{node.id} returned an artifact that fails contract {contract.kind}")
             content = repaired
-            self._merge_usage(usage_sink, repair_usage)
-        return content, UsageTotals(
-            input_tokens=int(usage_sink.get("prompt_tokens", 0) or 0),
-            output_tokens=int(usage_sink.get("completion_tokens", 0) or 0),
-            cost_usd=float(usage_sink.get("cost_usd", 0.0) or 0.0),
-        )
+        return content
 
     async def _run_turn(
         self,
@@ -430,6 +438,14 @@ class RavenMissionRunner:
             return 1
         ceiling = getattr(budget, "max_tool_iterations", 5)
         return min(ceiling, _TIER_TOOL_BUDGET.get(node.model_profile or "balanced", 3))
+
+    @staticmethod
+    def _usage_totals(usage_sink: dict[str, Any]) -> UsageTotals:
+        return UsageTotals(
+            input_tokens=int(usage_sink.get("prompt_tokens", 0) or 0),
+            output_tokens=int(usage_sink.get("completion_tokens", 0) or 0),
+            cost_usd=float(usage_sink.get("cost_usd", 0.0) or 0.0),
+        )
 
     @staticmethod
     def _merge_usage(target: dict[str, Any], addition: dict[str, Any]) -> None:
