@@ -161,6 +161,7 @@ REGISTERED_COMMAND_NAMES = {
     "deep-research",
     "doctor",
     "gateway",
+    "gtm",
     "import",
     "onboard",
     "plugins",
@@ -173,6 +174,7 @@ REGISTERED_COMMAND_NAMES = {
     "tracing",
     "tui",
     "upgrade",
+    "web",
 }
 
 
