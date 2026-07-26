@@ -246,6 +246,30 @@ class _FlakyPositioningAgentLoop(_AgentLoop):
         await super().run_turn(req, emit, drain, **kwargs)
 
 
+class _BillingFlakyPositioningAgentLoop(_AgentLoop):
+    """Burns tokens on the positioning turn that fails, then delivers on the retry."""
+
+    def __init__(self) -> None:
+        self.failed_once = False
+
+    async def run_turn(self, req, emit, drain, **kwargs):
+        if req.source.sender_id == "positioning" and not self.failed_once:
+            self.failed_once = True
+            kwargs["usage_sink"].update({"prompt_tokens": 700, "completion_tokens": 300, "cost_usd": 0.05})
+            kwargs["text_sink"]["text"] = ""
+            return
+        await super().run_turn(req, emit, drain, **kwargs)
+
+
+def _ledger_totals(mission) -> tuple[int, int, float]:
+    rows = [row.token_usage for row in mission.skill_invocations]
+    return (
+        sum(row.input_tokens for row in rows),
+        sum(row.output_tokens for row in rows),
+        sum(row.cost_usd for row in rows),
+    )
+
+
 def _fresh(agent_loop: _AgentLoop) -> _AgentLoop:
     agent_loop.iteration_budgets = []
     agent_loop.tool_modes = []
@@ -622,6 +646,35 @@ async def test_retry_resumes_from_the_last_artifact_and_increments_the_attempt(t
     assert mission.work_items[0].attempt == 0
     assert mission.work_items[1].attempt == 1
     assert len(mission.artifacts) == 6
+    assert [row.outcome for row in mission.skill_invocations].count("failed") == 1
+
+
+async def test_a_retry_leaves_the_failed_attempt_billed_and_the_total_matching_the_ledger(
+    tmp_path: Path,
+) -> None:
+    agent_loop = _fresh(_BillingFlakyPositioningAgentLoop())
+    service, mission_id = _planned(tmp_path)
+    runner = RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path))
+
+    await runner.run(mission_id)
+
+    failed = service.get_mission(mission_id)
+    assert failed.status == "failed"
+    assert failed.usage.cost_usd == pytest.approx(_ledger_totals(failed)[2])
+    burned_before_the_retry = failed.usage.cost_usd
+
+    service.prepare_mission_retry(mission_id)
+    await runner.run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.status == "completed"
+    # Raven Web reads the metrics tile off mission.usage and each node card off that
+    # item's invocation rows, so the page only agrees with itself while the mission
+    # total equals the whole ledger - including the attempt that failed.
+    ledger_input, ledger_output, ledger_cost = _ledger_totals(mission)
+    assert (mission.usage.input_tokens, mission.usage.output_tokens) == (ledger_input, ledger_output)
+    assert mission.usage.cost_usd == pytest.approx(ledger_cost)
+    assert mission.usage.cost_usd > burned_before_the_retry
     assert [row.outcome for row in mission.skill_invocations].count("failed") == 1
 
 

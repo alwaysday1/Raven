@@ -213,9 +213,10 @@ class GtmMissionService:
             for item in mission.work_items:
                 if item.status == "completed":
                     continue
-                mission.usage.input_tokens -= item.usage.input_tokens
-                mission.usage.output_tokens -= item.usage.output_tokens
-                mission.usage.cost_usd -= item.usage.cost_usd
+                # A failed attempt's tokens were spent and stay on mission.usage,
+                # which keeps the total equal to the sum of the invocation ledger the
+                # node cards read. The item's own counter still resets, because
+                # update_work_item bills the next attempt as a delta against it.
                 item.status = "queued"
                 item.summary = None
                 item.usage = UsageTotals()

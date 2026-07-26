@@ -195,7 +195,11 @@ def test_retry_preserves_completed_artifacts_and_resets_failed_work_items(tmp_pa
     assert retried.work_items[1].status == "queued"
     assert retried.work_items[1].summary is None
     assert retried.work_items[1].attempt == 1
-    assert retried.usage.input_tokens == 10
+    # The failed attempt's 20 tokens were really spent, so they stay on the mission
+    # total; only the item's own counter resets, so the next attempt bills whole
+    # instead of as a delta against the abandoned one.
+    assert retried.usage.input_tokens == 30
+    assert retried.work_items[1].usage.input_tokens == 0
     assert len(retried.artifacts) == 1
     assert retried.events[-1].type == "mission.resumed"
 
