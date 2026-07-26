@@ -88,12 +88,23 @@ async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(
         resolver=_resolver(tmp_path),
     )
 
-    assert {item["id"] for item in templates["templates"]} == {"gtm", "ai_science", "research"}
+    assert {item["id"] for item in templates["templates"]} == {"gtm"}
     assert created["mission"]["leader"]["platform"] == "raven"
     assert len(created["mission"]["work_items"]) == 5
     assert created["mission"]["work_items"][0]["plan_node_id"] == created["mission"]["work_items"][0]["role"]
     assert created["mission"]["metadata"]["worker_timeout_seconds"] == 180
     assert created["mission"]["metadata"]["max_tool_iterations"] == 5
+
+
+async def test_gtm_templates_only_advertises_templates_that_have_a_recipe() -> None:
+    from raven.gtm.templates import list_templates
+
+    result = await gtm_templates({})
+
+    advertised_ids = {item["id"] for item in result["templates"]}
+    all_ids = {template.id for template in list_templates()}
+    assert advertised_ids == {"gtm"}
+    assert advertised_ids < all_ids
 
 
 async def test_gtm_create_uses_the_injected_resolver_not_the_default_one(

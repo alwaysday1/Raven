@@ -269,6 +269,25 @@ async def test_node_timeout_fails_the_mission_and_closes_the_invocation(tmp_path
     assert mission.artifacts == []
 
 
+async def test_unresolvable_skill_marks_the_work_item_failed_with_the_skill_name(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    def _break_first_node(mission):
+        mission.plan.nodes[0].skill_refs = ["local/does-not-exist"]
+        return mission
+
+    service.store.mutate(mission_id, _break_first_node)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.status == "failed"
+    assert mission.work_items[0].status == "failed"
+    assert "local/does-not-exist" in (mission.work_items[0].summary or "")
+    assert mission.skill_invocations == []
+
+
 async def test_retry_resumes_from_the_last_artifact_and_increments_the_attempt(tmp_path: Path) -> None:
     agent_loop = _fresh(_FlakyPositioningAgentLoop())
     service, mission_id = _planned(tmp_path)

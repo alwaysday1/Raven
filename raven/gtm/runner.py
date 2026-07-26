@@ -154,7 +154,11 @@ class RavenMissionRunner:
     async def _execute_node(self, mission_id: str, work_item_id: str, node: PlanNode) -> None:
         mission = self.service.get_mission(mission_id)
         item = next(entry for entry in mission.work_items if entry.id == work_item_id)
-        descriptor = self._resolve_node_skill(node)
+        try:
+            descriptor = self._resolve_node_skill(node)
+        except Exception as exc:
+            self.service.update_work_item(mission_id, item.id, status="failed", summary=str(exc))
+            raise
         contract = get_contract(node.output_contract_kind)
         host = HostIdentity(platform="raven", label="Raven Agent Loop")
         provider = getattr(

@@ -58,7 +58,8 @@ async def gtm_get(params: dict, *, service: GtmMissionService | None = None) -> 
 
 async def gtm_templates(params: dict) -> dict:
     del params
-    return {"templates": [template.model_dump(mode="json") for template in list_templates()]}
+    offered = [template for template in list_templates() if template.id in _TEMPLATE_RECIPES]
+    return {"templates": [template.model_dump(mode="json") for template in offered]}
 
 
 async def gtm_evidence_list(params: dict, *, store: GtmEvidenceStore | None = None) -> dict:
