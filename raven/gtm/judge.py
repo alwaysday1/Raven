@@ -8,6 +8,7 @@ from typing import Any
 
 from raven.gtm.contracts import (
     CONTRACTS,
+    ArtifactContract,
     contract_for_artifact_kind,
     extract_review_verdict,
     get_contract,
@@ -50,8 +51,15 @@ def _elapsed_seconds(mission: GtmMission) -> float | None:
     return max((updated - created).total_seconds(), 0.0)
 
 
+def _validator_contract(kind: str) -> ArtifactContract:
+    try:
+        return get_contract(kind)
+    except ValueError:
+        return contract_for_artifact_kind(kind)
+
+
 def _validator_line(artifact: Artifact) -> str:
-    report = validate_artifact(contract_for_artifact_kind(artifact.kind), artifact.content)
+    report = validate_artifact(_validator_contract(artifact.kind), artifact.content)
     if report.ok:
         return f"- Artifact {artifact.id} ({artifact.kind}): ok=True"
     missing = ", ".join(report.missing_sections) or "none"

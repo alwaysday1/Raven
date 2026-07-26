@@ -379,6 +379,57 @@ def test_capsule_builder_reports_a_failing_artifacts_missing_sections() -> None:
     assert "next steps" in capsule
 
 
+def _market_signal_report_content(*, with_source_url: bool) -> str:
+    evidence_line = "Source: https://example.test/a" if with_source_url else "Search volume is rising."
+    return (
+        "## Findings\nSignal observed.\n\n"
+        f"## Evidence and assumptions\n{evidence_line}\n\n"
+        "## Recommended actions\nInvestigate further.\n\n"
+        "## Risks and uncertainty\nAssumption holds.\n\n"
+        "## Next steps\nReview weekly."
+    )
+
+
+def test_capsule_reports_a_source_less_market_signal_report_as_failing_source_urls() -> None:
+    capsule = build_judge_capsule(
+        objective="Promote Raven.",
+        required_kinds=[],
+        artifacts=[
+            Artifact(
+                kind="market_signal_report",
+                title="Market signal report",
+                summary="No sources.",
+                content=_market_signal_report_content(with_source_url=False),
+            )
+        ],
+        evidence=[],
+        usage_cost_usd=0.0,
+        skill_body="# Judge",
+    )
+    assert "ok=False" in capsule
+    assert "failed_validators=[source_urls]" in capsule
+
+
+def test_capsule_reports_a_sourced_market_signal_report_as_passing() -> None:
+    capsule = build_judge_capsule(
+        objective="Promote Raven.",
+        required_kinds=[],
+        artifacts=[
+            Artifact(
+                kind="market_signal_report",
+                title="Market signal report",
+                summary="Sourced.",
+                content=_market_signal_report_content(with_source_url=True),
+            )
+        ],
+        evidence=[],
+        usage_cost_usd=0.0,
+        skill_body="# Judge",
+    )
+    assert "ok=True" in capsule
+    assert "ok=False" not in capsule
+
+
 def test_capsule_builder_includes_elapsed_time() -> None:
     capsule = build_judge_capsule(
         objective="Promote Raven.",
