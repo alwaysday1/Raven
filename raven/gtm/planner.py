@@ -58,7 +58,10 @@ class MissionPlanner:
         plan_version: int = 1,
         requested_skills: list[str] | None = None,
     ) -> MissionPlan:
-        recipe = get_recipe(recipe_id)
+        try:
+            recipe = get_recipe(recipe_id)
+        except ValueError as exc:
+            raise PlanCompilationError(str(exc)) from exc
         budget = budget or BudgetPolicy()
         selected = [spec for spec in recipe.nodes if self._is_selected(spec, objective)]
         selected_ids = {spec.id for spec in selected}
@@ -132,7 +135,10 @@ class MissionPlanner:
         requested: list[SkillDescriptor],
     ) -> PlanNode:
         qualified_id, reason = self._choose_skill(spec, requested)
-        contract = get_contract(spec.contract_kind)
+        try:
+            contract = get_contract(spec.contract_kind)
+        except ValueError as exc:
+            raise PlanCompilationError(str(exc)) from exc
         upstream = {item.id: item for item in all_specs}
         if spec.id == _EVALUATION_NODE_ID:
             input_kinds = [

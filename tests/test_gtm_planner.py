@@ -9,7 +9,7 @@ from raven.gtm.planner import (
     PlanCompilationError,
     plan_to_work_items,
 )
-from raven.gtm.recipes import SKILL_CATALOG
+from raven.gtm.recipes import RECIPES, SKILL_CATALOG, NodeSpec, Recipe
 from raven.gtm.skills import SkillCatalogEntry, SkillResolver
 from raven.memory_engine.skill_local.registry import SkillRegistry
 
@@ -17,6 +17,8 @@ _BUILTIN_SKILLS = Path("raven/memory_engine/skills")
 
 _POSITIONING_ONLY = "Refresh the Raven website positioning for AI infrastructure buyers."
 _FULL_LAUNCH = "Promote Raven with an executable 14-day content, SEO, PR, and outbound launch plan."
+_SEO_CONTENT_ONLY = "Plan our SEO content calendar for Q3."
+_PRODUCT_POSITIONING_ONLY = "Refresh our product positioning for enterprise buyers."
 
 
 def _planner(tmp_path: Path, history: dict[str, float] | None = None) -> MissionPlanner:
@@ -47,6 +49,19 @@ def test_launch_objective_compiles_a_larger_dag(tmp_path: Path) -> None:
         "evaluation",
     ]
     assert "campaign_plan" in plan.required_artifact_kinds
+
+
+def test_seo_content_objective_selects_content_but_not_campaign(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_1", objective=_SEO_CONTENT_ONLY)
+    node_ids = [node.id for node in plan.nodes]
+    assert node_ids == ["market_signals", "positioning", "strategy_review", "content", "evaluation"]
+
+
+def test_product_objective_selects_neither_optional_node(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_1", objective=_PRODUCT_POSITIONING_ONLY)
+    node_ids = {node.id for node in plan.nodes}
+    assert "content" not in node_ids
+    assert "campaign" not in node_ids
 
 
 def test_two_objectives_produce_different_dags(tmp_path: Path) -> None:
@@ -208,3 +223,43 @@ def test_identity_mismatch_fails_compilation_instead_of_being_treated_as_absent(
 
     with pytest.raises(PlanCompilationError, match="identity check"):
         planner.compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
+
+
+def test_compile_wraps_unknown_recipe_id_in_plan_compilation_error(tmp_path: Path) -> None:
+    planner = _planner(tmp_path)
+    with pytest.raises(PlanCompilationError, match="nonexistent-recipe") as excinfo:
+        planner.compile(
+            mission_id="mission_1",
+            objective=_POSITIONING_ONLY,
+            recipe_id="nonexistent-recipe",
+        )
+    assert isinstance(excinfo.value.__cause__, ValueError)
+
+
+def test_compile_wraps_unknown_contract_kind_in_plan_compilation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bogus_recipe = Recipe(
+        id="gtm.bogus.v1",
+        capability="gtm.bogus",
+        nodes=[
+            NodeSpec(
+                id="only_node",
+                purpose="Exercise an unknown contract kind.",
+                capability="gtm.intelligence.market-signals",
+                contract_kind="not-a-real-contract-kind",
+                candidate_skills=["local/gtm-market-signals"],
+                required=True,
+            )
+        ],
+    )
+    monkeypatch.setitem(RECIPES, "gtm.bogus.v1", bogus_recipe)
+
+    planner = _planner(tmp_path)
+    with pytest.raises(PlanCompilationError, match="not-a-real-contract-kind") as excinfo:
+        planner.compile(
+            mission_id="mission_1",
+            objective=_POSITIONING_ONLY,
+            recipe_id="gtm.bogus.v1",
+        )
+    assert isinstance(excinfo.value.__cause__, ValueError)

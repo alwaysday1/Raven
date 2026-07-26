@@ -65,6 +65,11 @@ class GtmMissionService:
         return self.store.create(mission)
 
     def set_mission_plan(self, mission_id: str, plan: MissionPlan) -> GtmMission:
+        if plan.mission_id != mission_id:
+            raise ValueError(
+                f"plan is for mission {plan.mission_id!r}, cannot store it on mission {mission_id!r}"
+            )
+
         def apply(mission: GtmMission) -> GtmMission:
             mission.plan = plan
             mission.events.append(
