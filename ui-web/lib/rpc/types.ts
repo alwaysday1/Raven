@@ -336,6 +336,7 @@ export interface GtmSkillInvocation {
   model?: string | null;
   provider?: string | null;
   tool_names: string[];
+  declared_tool_names: string[];
   input_artifact_ids: string[];
   output_artifact_ids: string[];
   token_usage: GtmUsageTotals;

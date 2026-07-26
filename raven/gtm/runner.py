@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,7 @@ from raven.gtm.skills import (
     SkillResolver,
 )
 from raven.memory_engine.skill_local.registry import SkillRegistry
+from raven.spine.events import ToolEvent, ToolPhase
 from raven.spine.message import ChatType, Source
 from raven.spine.turn import Origin, TurnRequest
 
@@ -189,16 +190,24 @@ class RavenMissionRunner:
             host=host,
             model=self.agent_loop.model,
             provider=provider,
-            tool_names=list(descriptor.required_tools) if node.tool_policy == "read" else [],
+            declared_tool_names=list(descriptor.required_tools),
             input_artifact_ids=[
                 artifact.id for artifact in mission.artifacts if artifact.kind in node.input_artifact_kinds
             ],
         )
         self.service.open_skill_invocation(mission_id, invocation)
+        tool_sink: list[str] = []
         try:
-            content, usage = await self._produce_artifact(mission_id, node, descriptor, contract, invocation)
+            content, usage = await self._produce_artifact(
+                mission_id, node, descriptor, contract, invocation, tool_sink
+            )
         except Exception as exc:
-            self.service.close_skill_invocation(mission_id, invocation.id, outcome="failed")
+            self.service.close_skill_invocation(
+                mission_id,
+                invocation.id,
+                outcome="failed",
+                tool_names=self._called_tools(tool_sink),
+            )
             self.service.update_work_item(mission_id, item.id, status="failed", summary=str(exc))
             raise
         artifact = Artifact(
@@ -217,6 +226,7 @@ class RavenMissionRunner:
             outcome="success",
             token_usage=usage,
             output_artifact_ids=[artifact.id],
+            tool_names=self._called_tools(tool_sink),
         )
         self.service.update_work_item(
             mission_id,
@@ -233,6 +243,7 @@ class RavenMissionRunner:
         descriptor: SkillDescriptor,
         contract: ArtifactContract,
         invocation: SkillInvocation,
+        tool_sink: list[str],
     ) -> tuple[str, UsageTotals]:
         mission = self.service.get_mission(mission_id)
         budget = mission.plan.budget if mission.plan is not None else None
@@ -256,6 +267,7 @@ class RavenMissionRunner:
             ),
             usage_sink=usage_sink,
             text_sink=text_sink,
+            tool_sink=tool_sink,
             max_iterations=max_iterations,
             tools_enabled=node.tool_policy == "read",
             max_output_tokens=max_output_tokens,
@@ -281,6 +293,7 @@ class RavenMissionRunner:
                 ),
                 usage_sink=repair_usage,
                 text_sink=repair_text,
+                tool_sink=tool_sink,
                 max_iterations=_REPAIR_MAX_ITERATIONS,
                 tools_enabled=False,
                 max_output_tokens=min(max_output_tokens, _REPAIR_MAX_OUTPUT_TOKENS),
@@ -306,6 +319,7 @@ class RavenMissionRunner:
         text: str,
         usage_sink: dict[str, Any],
         text_sink: dict[str, str],
+        tool_sink: list[str],
         max_iterations: int,
         tools_enabled: bool,
         max_output_tokens: int,
@@ -325,7 +339,7 @@ class RavenMissionRunner:
                         text=text,
                         conversation=conversation,
                     ),
-                    self._discard_event,
+                    self._tool_recorder(tool_sink),
                     self._empty_drain,
                     stream=True,
                     usage_sink=usage_sink,
@@ -445,8 +459,16 @@ class RavenMissionRunner:
         return "v2"
 
     @staticmethod
-    async def _discard_event(_event: Any) -> None:
-        return None
+    def _tool_recorder(sink: list[str]) -> Callable[[Any], Awaitable[None]]:
+        async def record(event: Any) -> None:
+            if isinstance(event, ToolEvent) and event.phase == ToolPhase.START and event.name:
+                sink.append(event.name)
+
+        return record
+
+    @staticmethod
+    def _called_tools(sink: list[str]) -> list[str]:
+        return list(dict.fromkeys(sink))
 
     @staticmethod
     def _empty_drain() -> list[TurnRequest]:

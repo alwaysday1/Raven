@@ -58,7 +58,10 @@ class SkillInvocation(StrictModel):
     host: HostIdentity
     model: str | None = None
     provider: str | None = None
+    # Tools observed during the turn. declared_tool_names is what the skill's
+    # catalog entry asks for, which is not evidence that any of them ran.
     tool_names: list[str] = Field(default_factory=list)
+    declared_tool_names: list[str] = Field(default_factory=list)
     input_artifact_ids: list[str] = Field(default_factory=list)
     output_artifact_ids: list[str] = Field(default_factory=list)
     token_usage: UsageTotals = Field(default_factory=UsageTotals)

@@ -15,6 +15,7 @@ from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
 from raven.gtm.store import GtmMissionStore
 from raven.memory_engine.skill_local.registry import SkillRegistry
+from raven.spine.events import ToolEvent, ToolPhase
 from raven.tui_rpc.errors import ConfigValidationError
 from raven.tui_rpc.methods.gtm import gtm_create
 
@@ -160,6 +161,15 @@ class _ExplodingJudgeAgentLoop(_AgentLoop):
         await super().run_turn(req, emit, drain, **kwargs)
 
 
+class _ToolCallingAgentLoop(_AgentLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        if req.source.sender_id == "market_signals":
+            await emit(ToolEvent(phase=ToolPhase.START, tool_call_id="call-1", name="web_fetch"))
+            await emit(ToolEvent(phase=ToolPhase.COMPLETE, tool_call_id="call-1", result_preview="HTTP 200"))
+            await emit(ToolEvent(phase=ToolPhase.START, tool_call_id="call-2", name="web_fetch"))
+        await super().run_turn(req, emit, drain, **kwargs)
+
+
 class _FlakyPositioningAgentLoop(_AgentLoop):
     def __init__(self) -> None:
         self.failed_once = False
@@ -280,6 +290,41 @@ async def test_runner_repairs_incomplete_artifact_before_recording(tmp_path: Pat
     )
     assert agent_loop.output_budgets[4] == 3072
     assert agent_loop.reasoning_efforts[4] == "none"
+
+
+def _invocation_for(mission, node_id: str):
+    item = next(entry for entry in mission.work_items if (entry.plan_node_id or entry.role) == node_id)
+    return next(row for row in mission.skill_invocations if row.work_item_id == item.id)
+
+
+async def test_invocation_records_only_the_tools_the_turn_actually_called(tmp_path: Path) -> None:
+    agent_loop = _fresh(_ToolCallingAgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    signals = _invocation_for(mission, "market_signals")
+    # The catalog declares a tool the runtime never registers, so a declared-tools
+    # copy would put a never-called name on the provenance row.
+    assert "market_signal_search" in SKILL_CATALOG["local/gtm-market-signals"].required_tools
+    assert signals.tool_names == ["web_fetch"]
+    assert signals.declared_tool_names == ["market_signal_search", "web_fetch"]
+    assert all(row.tool_names == [] for row in mission.skill_invocations if row.id != signals.id)
+
+
+async def test_invocation_tool_names_stay_empty_when_no_tool_runs(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    signals = _invocation_for(mission, "market_signals")
+    assert agent_loop.tool_modes[0] is True
+    assert signals.tool_names == []
+    assert signals.declared_tool_names == ["market_signal_search", "web_fetch"]
+    assert all(row.tool_names == [] for row in mission.skill_invocations)
 
 
 async def test_runner_does_not_propose_evolution_after_failed_review(tmp_path: Path) -> None:
