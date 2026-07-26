@@ -231,15 +231,29 @@ function localizedStatus(status: string, locale: GtmLocale): string {
 function eventLabel(event: GtmMissionEvent, locale: GtmLocale): string {
   if (locale === "en") return event.message;
   if (event.type === "mission.created") return "任务已创建，Raven 开始派发专业 Worker 执行。";
-  if (event.type === "worker.delegated") return "新的专业 Worker 已加入任务。";
-  if (event.type === "worker.running") return `${event.actor} 正在执行。`;
-  if (event.type === "worker.completed") return `${event.actor} 已完成工作并记录结果。`;
+  if (event.type === "mission.draft") return "任务仍处于待启动状态。";
+  if (event.type === "mission.active") return "任务正在执行中。";
+  if (event.type === "mission.paused") return "任务已暂停。";
+  if (event.type === "mission.completed") return "任务已完成交付。";
+  if (event.type === "mission.failed") return "任务执行被质量门拦截。";
+  if (event.type === "mission.resumed") return "Raven 从持久化成果恢复了任务执行。";
+  if (event.type === "work_item.added") return "新的专业 Worker 已加入任务。";
+  if (event.type === "work_item.queued") return `${event.actor} 已进入执行队列。`;
+  if (event.type === "work_item.running") return `${event.actor} 正在执行。`;
+  if (event.type === "work_item.completed") return `${event.actor} 已完成工作并记录结果。`;
+  if (event.type === "work_item.failed") return `${event.actor} 执行失败，错误已记录。`;
+  if (event.type === "work_item.cancelled") return `${event.actor} 的工作已取消。`;
   if (event.type === "artifact.created") return "新的成果已保存到共享账本。";
   if (event.type === "mission.handoff") return "任务主控已切换，全部执行状态保持不变。";
   if (event.type === "evaluation.recorded") return "独立评估结果已记录。";
+  if (event.type === "skill.invoked") return "已调用一个 Skill 执行工作项。";
+  if (event.type === "skill.completed") return "Skill 执行完成并记录结果。";
   if (event.type === "evolution.proposed") return "已提出带证据的能力升级方案。";
   if (event.type === "evolution.validated") return "能力升级方案已通过验证。";
+  if (event.type === "evolution.canary") return "能力升级方案进入灰度验证。";
   if (event.type === "evolution.promoted") return "新的能力版本已正式生效。";
+  if (event.type === "evolution.rejected") return "能力升级方案被拒绝。";
+  if (event.type === "evolution.rolled_back") return "能力升级方案已回滚。";
   return event.message;
 }
 

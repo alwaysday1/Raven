@@ -64,13 +64,28 @@ function eventLabel(event: GtmMissionEvent) {
   const labels: Record<string, string> = {
     "artifact.created": "成果写入账本",
     "evaluation.recorded": "独立评估完成",
+    "evolution.canary": "进化候选灰度中",
+    "evolution.promoted": "进化候选已升级",
+    "evolution.proposed": "提出进化候选",
+    "evolution.rejected": "进化候选被拒绝",
+    "evolution.rolled_back": "进化候选已回滚",
+    "evolution.validated": "进化候选已验证",
     "mission.active": "恢复执行",
     "mission.completed": "Mission 已交付",
+    "mission.created": "Mission 已创建",
+    "mission.draft": "Mission 待启动",
     "mission.failed": "执行被质量门拦截",
+    "mission.handoff": "主控权已交接",
+    "mission.paused": "Mission 已暂停",
     "mission.resumed": "从持久化成果恢复",
-    "worker.completed": "Worker 完成",
-    "worker.failed": "Worker 失败",
-    "worker.running": "Worker 执行中",
+    "skill.completed": "Skill 执行完成",
+    "skill.invoked": "调用 Skill",
+    "work_item.added": "新增 Work Item",
+    "work_item.cancelled": "Work Item 已取消",
+    "work_item.completed": "Work Item 完成",
+    "work_item.failed": "Work Item 失败",
+    "work_item.queued": "Work Item 排队中",
+    "work_item.running": "Work Item 执行中",
   };
   return labels[event.type] ?? event.type;
 }
@@ -199,11 +214,11 @@ export function GtmArchitectureMissionEvidence() {
   const models = [...new Set(mission.work_items.filter((worker) => worker.model !== "runtime-selected").map((worker) => worker.model))];
   const providers = [...new Set(mission.work_items.filter((worker) => worker.provider !== "raven").map((worker) => worker.provider))];
   const tokens = mission.usage.input_tokens + mission.usage.output_tokens;
-  const failedEvents = mission.events.filter((event) => event.type === "mission.failed" || event.type === "worker.failed");
+  const failedEvents = mission.events.filter((event) => event.type === "mission.failed" || event.type === "work_item.failed");
   const resumedEvents = mission.events.filter((event) => event.type === "mission.resumed");
   const visibleActivity = activityMissionId === mission.id ? activity : [];
   const recoveryTimeline = mission.events.filter((event) => [
-    "worker.failed",
+    "work_item.failed",
     "mission.failed",
     "mission.resumed",
     "mission.active",
