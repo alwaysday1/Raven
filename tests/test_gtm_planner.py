@@ -63,6 +63,23 @@ def test_evaluation_depends_on_every_producing_node(tmp_path: Path) -> None:
     assert sources == {"market_signals", "positioning", "strategy_review", "content", "campaign"}
 
 
+def test_evaluation_input_kinds_match_every_producing_node(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_2", objective=_FULL_LAUNCH)
+    evaluation = next(node for node in plan.nodes if node.id == "evaluation")
+    edge_sources = {edge.source for edge in plan.edges if edge.target == "evaluation"}
+    producing_kinds = {
+        node.output_contract_kind for node in plan.nodes if node.id in edge_sources
+    }
+    assert set(evaluation.input_artifact_kinds) == producing_kinds
+    assert evaluation.input_artifact_kinds == [
+        "market_signal_report",
+        "positioning_brief",
+        "strategy_review",
+        "content_plan",
+        "campaign_plan",
+    ]
+
+
 def test_every_edge_points_at_a_selected_node(tmp_path: Path) -> None:
     plan = _planner(tmp_path).compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
     ids = {node.id for node in plan.nodes}

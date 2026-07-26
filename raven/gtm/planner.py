@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from raven.gtm.contracts import get_contract
 from raven.gtm.models import (
     BudgetPolicy,
@@ -23,6 +25,8 @@ _TRUST_SCORE = {"trusted": 1.0, "reviewed": 0.6, "unreviewed": 0.2, "blocked": -
 _RISK_PENALTY = {"read": 0.0, "write": 0.1, "publish": 0.5, "spend": 0.5}
 _DEFAULT_HISTORY = 0.5
 _EVALUATION_NODE_ID = "evaluation"
+_TOKEN_RE = re.compile(r"[a-z0-9']+")
+_ASCII_TERM_RE = re.compile(r"^[a-z0-9']+$")
 
 
 class PlanCompilationError(RuntimeError):
@@ -58,8 +62,9 @@ class MissionPlanner:
         budget = budget or BudgetPolicy()
         selected = [spec for spec in recipe.nodes if self._is_selected(spec, objective)]
         selected_ids = {spec.id for spec in selected}
+        producing_ids = self._producing_node_ids(selected)
         nodes = [
-            self._compile_node(spec, recipe.nodes, selected_ids, budget, requested_skills)
+            self._compile_node(spec, recipe.nodes, selected_ids, producing_ids, budget, requested_skills)
             for spec in selected
         ]
         return MissionPlan(
@@ -69,24 +74,45 @@ class MissionPlanner:
             objective_summary=objective.strip()[:400],
             required_artifact_kinds=[node.output_contract_kind for node in nodes],
             nodes=nodes,
-            edges=self._compile_edges(selected, selected_ids),
+            edges=self._compile_edges(selected, selected_ids, producing_ids),
             budget=budget,
             approval_policy=recipe.approval_policy,
         )
+
+    @staticmethod
+    def _producing_node_ids(selected: list[NodeSpec]) -> list[str]:
+        # The judge node's inbound edges and its declared input kinds must both
+        # be "every selected node except the judge itself" - defined once here
+        # so the two representations (edges vs. input_artifact_kinds) cannot
+        # drift apart the way they did before.
+        return [spec.id for spec in selected if spec.id != _EVALUATION_NODE_ID]
 
     @staticmethod
     def _is_selected(spec: NodeSpec, objective: str) -> bool:
         if spec.required:
             return True
         lowered = objective.lower()
-        return any(term.lower() in lowered for term in spec.trigger_terms)
+        tokens = set(_TOKEN_RE.findall(lowered))
+        for term in spec.trigger_terms:
+            term = term.lower()
+            # ASCII/latin terms are matched against whole objective tokens so
+            # a short term like "pr" or "14" cannot fire on a substring of an
+            # unrelated word (e.g. "product"). CJK terms have no spaces to
+            # tokenize on, so they keep matching by plain substring.
+            if _ASCII_TERM_RE.match(term):
+                if term in tokens:
+                    return True
+            elif term in lowered:
+                return True
+        return False
 
-    def _compile_edges(self, selected: list[NodeSpec], selected_ids: set[str]) -> list[PlanEdge]:
+    def _compile_edges(
+        self, selected: list[NodeSpec], selected_ids: set[str], producing_ids: list[str]
+    ) -> list[PlanEdge]:
         edges: list[PlanEdge] = []
-        producing = [spec.id for spec in selected if spec.id != _EVALUATION_NODE_ID]
         for spec in selected:
             if spec.id == _EVALUATION_NODE_ID:
-                edges.extend(PlanEdge(source=source, target=spec.id) for source in producing)
+                edges.extend(PlanEdge(source=source, target=spec.id) for source in producing_ids)
                 continue
             edges.extend(
                 PlanEdge(source=source, target=spec.id)
@@ -100,12 +126,23 @@ class MissionPlanner:
         spec: NodeSpec,
         all_specs: list[NodeSpec],
         selected_ids: set[str],
+        producing_ids: list[str],
         budget: BudgetPolicy,
         requested_skills: list[str] | None,
     ) -> PlanNode:
         qualified_id, reason = self._choose_skill(spec, requested_skills)
         contract = get_contract(spec.contract_kind)
         upstream = {item.id: item for item in all_specs}
+        if spec.id == _EVALUATION_NODE_ID:
+            input_kinds = [
+                upstream[source].contract_kind for source in producing_ids if source in upstream
+            ]
+        else:
+            input_kinds = [
+                upstream[source].contract_kind
+                for source in spec.depends_on
+                if source in selected_ids and source in upstream
+            ]
         return PlanNode(
             id=spec.id,
             purpose=spec.purpose,
@@ -113,11 +150,7 @@ class MissionPlanner:
             execution_mode=spec.execution_mode,
             model_profile=spec.model_tier,
             tool_policy="read" if spec.tools_enabled else "none",
-            input_artifact_kinds=[
-                upstream[source].contract_kind
-                for source in spec.depends_on
-                if source in selected_ids and source in upstream
-            ],
+            input_artifact_kinds=input_kinds,
             output_contract_kind=contract.kind,
             retry_policy=RetryPolicy(),
             timeout_seconds=min(budget.max_wall_clock_seconds, 900),
