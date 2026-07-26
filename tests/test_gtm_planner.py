@@ -10,7 +10,7 @@ from raven.gtm.planner import (
     plan_to_work_items,
 )
 from raven.gtm.recipes import SKILL_CATALOG
-from raven.gtm.skills import SkillResolver
+from raven.gtm.skills import SkillCatalogEntry, SkillResolver
 from raven.memory_engine.skill_local.registry import SkillRegistry
 
 _BUILTIN_SKILLS = Path("raven/memory_engine/skills")
@@ -97,25 +97,74 @@ def test_nodes_record_their_resolved_skill_and_reason(tmp_path: Path) -> None:
     assert next(node for node in plan.nodes if node.id == "positioning").tool_policy == "none"
 
 
-def test_requested_skill_overrides_recipe_candidates(tmp_path: Path) -> None:
+def test_requested_skill_only_binds_the_node_whose_capability_it_declares(tmp_path: Path) -> None:
     plan = _planner(tmp_path).compile(
         mission_id="mission_1",
-        objective=_POSITIONING_ONLY,
+        objective=_FULL_LAUNCH,
         requested_skills=["local/gtm-campaign-plan"],
     )
     signals = next(node for node in plan.nodes if node.id == "market_signals")
-    assert signals.skill_refs == ["local/gtm-campaign-plan"]
-    assert "user requested" in signals.selection_reason
+    assert signals.skill_refs == ["local/gtm-market-signals"]
+    assert "user requested" not in signals.selection_reason
+
+    campaign = next(node for node in plan.nodes if node.id == "campaign")
+    assert campaign.skill_refs == ["local/gtm-campaign-plan"]
+    assert "user requested" in campaign.selection_reason
+
+
+def test_requested_skill_leaves_other_nodes_untouched(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(
+        mission_id="mission_1",
+        objective=_FULL_LAUNCH,
+        requested_skills=["local/gtm-campaign-plan"],
+    )
+    untouched_ids = {"market_signals", "positioning", "strategy_review", "content", "evaluation"}
+    for node in plan.nodes:
+        if node.id in untouched_ids:
+            assert "user requested" not in node.selection_reason, node.id
+
+
+def test_two_requested_skills_are_both_honoured_on_their_own_nodes(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(
+        mission_id="mission_1",
+        objective=_FULL_LAUNCH,
+        requested_skills=["local/gtm-positioning", "local/gtm-campaign-plan"],
+    )
+    positioning = next(node for node in plan.nodes if node.id == "positioning")
+    campaign = next(node for node in plan.nodes if node.id == "campaign")
+    assert positioning.skill_refs == ["local/gtm-positioning"]
+    assert "user requested" in positioning.selection_reason
+    assert campaign.skill_refs == ["local/gtm-campaign-plan"]
+    assert "user requested" in campaign.selection_reason
 
 
 def test_missing_required_skill_fails_compilation(tmp_path: Path) -> None:
     planner = _planner(tmp_path)
-    with pytest.raises(PlanCompilationError, match="market_signals"):
+    with pytest.raises(PlanCompilationError, match="local/not-installed"):
         planner.compile(
             mission_id="mission_1",
             objective=_POSITIONING_ONLY,
             requested_skills=["local/not-installed"],
         )
+
+
+def test_requested_blocked_skill_fails_compilation_naming_the_skill(tmp_path: Path) -> None:
+    registry = SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS)
+    catalog = dict(SKILL_CATALOG)
+    catalog["local/gtm-content-plan"] = SkillCatalogEntry(
+        capabilities=["gtm.content.seo-content"],
+        risk_level="read",
+        trust_state="blocked",
+    )
+    planner = MissionPlanner(SkillResolver(registry, catalog=catalog))
+
+    with pytest.raises(PlanCompilationError, match="local/gtm-content-plan") as excinfo:
+        planner.compile(
+            mission_id="mission_1",
+            objective=_POSITIONING_ONLY,
+            requested_skills=["local/gtm-content-plan"],
+        )
+    assert "blocked" in str(excinfo.value)
 
 
 def test_plan_converts_to_work_items_in_topological_order(tmp_path: Path) -> None:

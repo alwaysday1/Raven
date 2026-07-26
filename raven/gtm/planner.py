@@ -63,8 +63,9 @@ class MissionPlanner:
         selected = [spec for spec in recipe.nodes if self._is_selected(spec, objective)]
         selected_ids = {spec.id for spec in selected}
         producing_ids = self._producing_node_ids(selected)
+        requested = self._resolve_requested_skills(requested_skills)
         nodes = [
-            self._compile_node(spec, recipe.nodes, selected_ids, producing_ids, budget, requested_skills)
+            self._compile_node(spec, recipe.nodes, selected_ids, producing_ids, budget, requested)
             for spec in selected
         ]
         return MissionPlan(
@@ -128,9 +129,9 @@ class MissionPlanner:
         selected_ids: set[str],
         producing_ids: list[str],
         budget: BudgetPolicy,
-        requested_skills: list[str] | None,
+        requested: list[SkillDescriptor],
     ) -> PlanNode:
-        qualified_id, reason = self._choose_skill(spec, requested_skills)
+        qualified_id, reason = self._choose_skill(spec, requested)
         contract = get_contract(spec.contract_kind)
         upstream = {item.id: item for item in all_specs}
         if spec.id == _EVALUATION_NODE_ID:
@@ -157,13 +158,36 @@ class MissionPlanner:
             selection_reason=reason,
         )
 
-    def _choose_skill(self, spec: NodeSpec, requested_skills: list[str] | None) -> tuple[str, str]:
+    def _resolve_requested_skills(self, requested_skills: list[str] | None) -> list[SkillDescriptor]:
+        resolved: list[SkillDescriptor] = []
         for qualified_id in requested_skills or []:
             descriptor = self._try_resolve(qualified_id)
-            if descriptor is not None:
-                return descriptor.qualified_id, f"user requested {descriptor.qualified_id}"
-            raise PlanCompilationError(
-                f"node {spec.id} cannot use requested skill {qualified_id}: it is not installed"
+            if descriptor is None:
+                raise PlanCompilationError(f"requested skill not installed: {qualified_id}")
+            if descriptor.trust_state == "blocked":
+                raise PlanCompilationError(
+                    f"requested skill {qualified_id} is blocked (trust_state=blocked) "
+                    "and cannot be used to satisfy an explicit request"
+                )
+            resolved.append(descriptor)
+        return resolved
+
+    def _choose_skill(self, spec: NodeSpec, requested: list[SkillDescriptor]) -> tuple[str, str]:
+        # Each requested skill is a preferred candidate offered to any node
+        # whose capability it declares - not a positional mapping onto every
+        # node. A node whose capability none of the requested skills declare
+        # falls back to the recipe's own candidates, exactly as if no skills
+        # had been requested at all.
+        matching = [descriptor for descriptor in requested if spec.capability in descriptor.capabilities]
+        if matching:
+            ranked = sorted(
+                ((self.score_skill(spec, descriptor), descriptor) for descriptor in matching),
+                key=lambda pair: (-pair[0], pair[1].qualified_id),
+            )
+            score, winner = ranked[0]
+            return (
+                winner.qualified_id,
+                f"user requested {winner.qualified_id}, capability match on {spec.capability}, score {score:.2f}",
             )
         ranked: list[tuple[float, SkillDescriptor]] = []
         for candidate in spec.candidate_skills:
