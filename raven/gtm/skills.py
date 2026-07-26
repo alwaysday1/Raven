@@ -20,6 +20,10 @@ class SkillResolutionError(RuntimeError):
     pass
 
 
+class SkillIdentityMismatchError(SkillResolutionError):
+    pass
+
+
 class SkillCatalogEntry(StrictModel):
     capabilities: list[str] = []
     required_tools: list[str] = []
@@ -84,7 +88,7 @@ class SkillResolver:
         raw_frontmatter = _parse_frontmatter(raw_text) or {}
         fresh_name = raw_frontmatter.get("name")
         if fresh_name and fresh_name != meta.name:
-            raise SkillResolutionError(
+            raise SkillIdentityMismatchError(
                 f"on-disk skill identity changed for {name!r}: "
                 f"cached name={meta.name!r}, on-disk frontmatter name={fresh_name!r}"
             )
@@ -116,6 +120,7 @@ class SkillResolver:
 __all__ = [
     "SkillCatalogEntry",
     "SkillDescriptor",
+    "SkillIdentityMismatchError",
     "SkillResolutionError",
     "SkillResolver",
     "content_digest",

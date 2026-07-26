@@ -10,6 +10,7 @@ from raven.gtm.models import (
     HostHandoff,
     HostIdentity,
     MissionEvent,
+    MissionPlan,
     SkillInvocation,
     UsageTotals,
     WorkItem,
@@ -62,6 +63,24 @@ class GtmMissionService:
             )
         )
         return self.store.create(mission)
+
+    def set_mission_plan(self, mission_id: str, plan: MissionPlan) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.plan = plan
+            mission.events.append(
+                MissionEvent(
+                    type="mission.planned",
+                    actor="raven",
+                    message=f"Compiled plan version {plan.plan_version} with {len(plan.nodes)} nodes.",
+                    data={
+                        "plan_version": plan.plan_version,
+                        "node_ids": [node.id for node in plan.nodes],
+                    },
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
 
     def add_work_item(self, mission_id: str, item: WorkItem) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:

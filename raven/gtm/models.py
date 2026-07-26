@@ -132,6 +132,49 @@ class MissionEvent(StrictModel):
     at: str = Field(default_factory=utc_now)
 
 
+class RetryPolicy(StrictModel):
+    max_attempts: int = 2
+
+
+class BudgetPolicy(StrictModel):
+    max_cost_usd: float = 5.0
+    max_output_tokens: int = 2048
+    max_tool_iterations: int = 5
+    max_wall_clock_seconds: int = 1800
+
+
+class PlanNode(StrictModel):
+    id: str
+    purpose: str
+    skill_refs: list[str] = Field(default_factory=list)
+    execution_mode: Literal["agent_loop", "subagent", "external_host", "deterministic_tool"] = "agent_loop"
+    model_profile: str | None = None
+    tool_policy: Literal["none", "read"] = "none"
+    input_artifact_kinds: list[str] = Field(default_factory=list)
+    output_contract_kind: str
+    retry_policy: RetryPolicy = Field(default_factory=RetryPolicy)
+    timeout_seconds: int = 180
+    selection_reason: str = ""
+
+
+class PlanEdge(StrictModel):
+    source: str
+    target: str
+
+
+class MissionPlan(StrictModel):
+    mission_id: str
+    plan_version: int = 1
+    recipe_id: str
+    objective_summary: str
+    required_artifact_kinds: list[str] = Field(default_factory=list)
+    nodes: list[PlanNode] = Field(default_factory=list)
+    edges: list[PlanEdge] = Field(default_factory=list)
+    budget: BudgetPolicy = Field(default_factory=BudgetPolicy)
+    approval_policy: str = "publish_or_spend"
+    created_at: str = Field(default_factory=utc_now)
+
+
 class GtmMission(StrictModel):
     @model_validator(mode="before")
     @classmethod
@@ -149,6 +192,7 @@ class GtmMission(StrictModel):
     status: MissionStatus = "active"
     leader: HostIdentity
     work_items: list[WorkItem] = Field(default_factory=list)
+    plan: MissionPlan | None = None
     artifacts: list[Artifact] = Field(default_factory=list)
     evaluations: list[EvaluationResult] = Field(default_factory=list)
     evolutions: list[EvolutionProposal] = Field(default_factory=list)
@@ -164,6 +208,7 @@ class GtmMission(StrictModel):
 
 __all__ = [
     "Artifact",
+    "BudgetPolicy",
     "EvaluationResult",
     "EvolutionProposal",
     "GtmMission",
@@ -171,6 +216,10 @@ __all__ = [
     "HostIdentity",
     "InvocationOutcome",
     "MissionEvent",
+    "MissionPlan",
+    "PlanEdge",
+    "PlanNode",
+    "RetryPolicy",
     "SkillInvocation",
     "UsageTotals",
     "WorkItem",

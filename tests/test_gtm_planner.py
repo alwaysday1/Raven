@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from raven.gtm.planner import (
+    MissionPlanner,
+    PlanCompilationError,
+    plan_to_work_items,
+)
+from raven.gtm.recipes import SKILL_CATALOG
+from raven.gtm.skills import SkillResolver
+from raven.memory_engine.skill_local.registry import SkillRegistry
+
+_BUILTIN_SKILLS = Path("raven/memory_engine/skills")
+
+_POSITIONING_ONLY = "Refresh the Raven website positioning for AI infrastructure buyers."
+_FULL_LAUNCH = "Promote Raven with an executable 14-day content, SEO, PR, and outbound launch plan."
+
+
+def _planner(tmp_path: Path, history: dict[str, float] | None = None) -> MissionPlanner:
+    registry = SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS)
+    return MissionPlanner(SkillResolver(registry, catalog=SKILL_CATALOG), history=history)
+
+
+def test_positioning_objective_compiles_the_minimal_dag(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
+    assert [node.id for node in plan.nodes] == ["market_signals", "positioning", "strategy_review", "evaluation"]
+    assert plan.required_artifact_kinds == [
+        "market_signal_report",
+        "positioning_brief",
+        "strategy_review",
+        "launch_evaluation",
+    ]
+
+
+def test_launch_objective_compiles_a_larger_dag(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_2", objective=_FULL_LAUNCH)
+    node_ids = [node.id for node in plan.nodes]
+    assert node_ids == [
+        "market_signals",
+        "positioning",
+        "strategy_review",
+        "content",
+        "campaign",
+        "evaluation",
+    ]
+    assert "campaign_plan" in plan.required_artifact_kinds
+
+
+def test_two_objectives_produce_different_dags(tmp_path: Path) -> None:
+    planner = _planner(tmp_path)
+    minimal = planner.compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
+    full = planner.compile(mission_id="mission_2", objective=_FULL_LAUNCH)
+    assert len(full.nodes) > len(minimal.nodes)
+    assert {node.id for node in minimal.nodes} < {node.id for node in full.nodes}
+
+
+def test_evaluation_depends_on_every_producing_node(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_2", objective=_FULL_LAUNCH)
+    sources = {edge.source for edge in plan.edges if edge.target == "evaluation"}
+    assert sources == {"market_signals", "positioning", "strategy_review", "content", "campaign"}
+
+
+def test_every_edge_points_at_a_selected_node(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
+    ids = {node.id for node in plan.nodes}
+    for edge in plan.edges:
+        assert edge.source in ids
+        assert edge.target in ids
+
+
+def test_nodes_record_their_resolved_skill_and_reason(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_1", objective=_POSITIONING_ONLY)
+    signals = next(node for node in plan.nodes if node.id == "market_signals")
+    assert signals.skill_refs == ["local/gtm-market-signals"]
+    assert "capability match" in signals.selection_reason
+    assert signals.tool_policy == "read"
+    assert next(node for node in plan.nodes if node.id == "positioning").tool_policy == "none"
+
+
+def test_requested_skill_overrides_recipe_candidates(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(
+        mission_id="mission_1",
+        objective=_POSITIONING_ONLY,
+        requested_skills=["local/gtm-campaign-plan"],
+    )
+    signals = next(node for node in plan.nodes if node.id == "market_signals")
+    assert signals.skill_refs == ["local/gtm-campaign-plan"]
+    assert "user requested" in signals.selection_reason
+
+
+def test_missing_required_skill_fails_compilation(tmp_path: Path) -> None:
+    planner = _planner(tmp_path)
+    with pytest.raises(PlanCompilationError, match="market_signals"):
+        planner.compile(
+            mission_id="mission_1",
+            objective=_POSITIONING_ONLY,
+            requested_skills=["local/not-installed"],
+        )
+
+
+def test_plan_converts_to_work_items_in_topological_order(tmp_path: Path) -> None:
+    plan = _planner(tmp_path).compile(mission_id="mission_2", objective=_FULL_LAUNCH)
+    items = plan_to_work_items(plan)
+    assert [item.plan_node_id for item in items] == [node.id for node in plan.nodes]
+    assert items[0].skill_refs == ["local/gtm-market-signals"]
+    assert all(item.status == "queued" for item in items)
+    assert all(item.model == "runtime-selected" for item in items)
+
+
+def test_history_breaks_ties_between_candidates(tmp_path: Path) -> None:
+    planner = _planner(tmp_path, history={"local/gtm-market-signals": 0.1})
+    score = planner.score_skill(
+        next(node for node in planner.recipe_nodes("gtm.launch.v1") if node.id == "market_signals"),
+        planner.resolver.resolve("gtm-market-signals"),
+    )
+    better = _planner(tmp_path, history={"local/gtm-market-signals": 0.9}).score_skill(
+        next(node for node in planner.recipe_nodes("gtm.launch.v1") if node.id == "market_signals"),
+        planner.resolver.resolve("gtm-market-signals"),
+    )
+    assert better > score
+
+
+def test_identity_mismatch_fails_compilation_instead_of_being_treated_as_absent(tmp_path: Path) -> None:
+    registry = SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS)
+    resolver = SkillResolver(registry, catalog=SKILL_CATALOG)
+    planner = MissionPlanner(resolver)
+
+    skill_dir = tmp_path / "skills" / "gtm-market-signals"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: gtm-market-signals\ndescription: local override.\n---\n\nBody.\n",
+        encoding="utf-8",
+    )
+    resolver.resolve("gtm-market-signals")
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: gtm-market-signals-v2\ndescription: renamed mid-flight.\n---\n\nNew body.\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(PlanCompilationError, match="identity check"):
+        planner.compile(mission_id="mission_1", objective=_POSITIONING_ONLY)

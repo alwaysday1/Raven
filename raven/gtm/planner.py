@@ -1,0 +1,182 @@
+"""Compile a mission objective into an executable plan of skill-backed nodes."""
+
+from __future__ import annotations
+
+from raven.gtm.contracts import get_contract
+from raven.gtm.models import (
+    BudgetPolicy,
+    MissionPlan,
+    PlanEdge,
+    PlanNode,
+    RetryPolicy,
+    WorkItem,
+)
+from raven.gtm.recipes import NodeSpec, get_recipe
+from raven.gtm.skills import (
+    SkillDescriptor,
+    SkillIdentityMismatchError,
+    SkillResolutionError,
+    SkillResolver,
+)
+
+_TRUST_SCORE = {"trusted": 1.0, "reviewed": 0.6, "unreviewed": 0.2, "blocked": -1.0}
+_RISK_PENALTY = {"read": 0.0, "write": 0.1, "publish": 0.5, "spend": 0.5}
+_DEFAULT_HISTORY = 0.5
+_EVALUATION_NODE_ID = "evaluation"
+
+
+class PlanCompilationError(RuntimeError):
+    pass
+
+
+class MissionPlanner:
+    def __init__(self, resolver: SkillResolver, *, history: dict[str, float] | None = None) -> None:
+        self.resolver = resolver
+        self.history = history or {}
+
+    def recipe_nodes(self, recipe_id: str) -> list[NodeSpec]:
+        return list(get_recipe(recipe_id).nodes)
+
+    def score_skill(self, node: NodeSpec, descriptor: SkillDescriptor) -> float:
+        capability_match = 1.0 if node.capability in descriptor.capabilities else 0.0
+        source_trust = _TRUST_SCORE.get(descriptor.trust_state, 0.0)
+        historical_success = self.history.get(descriptor.qualified_id, _DEFAULT_HISTORY)
+        tool_risk = _RISK_PENALTY.get(descriptor.risk_level, 0.5)
+        return capability_match + source_trust + historical_success - tool_risk
+
+    def compile(
+        self,
+        *,
+        mission_id: str,
+        objective: str,
+        recipe_id: str = "gtm.launch.v1",
+        budget: BudgetPolicy | None = None,
+        plan_version: int = 1,
+        requested_skills: list[str] | None = None,
+    ) -> MissionPlan:
+        recipe = get_recipe(recipe_id)
+        budget = budget or BudgetPolicy()
+        selected = [spec for spec in recipe.nodes if self._is_selected(spec, objective)]
+        selected_ids = {spec.id for spec in selected}
+        nodes = [
+            self._compile_node(spec, recipe.nodes, selected_ids, budget, requested_skills)
+            for spec in selected
+        ]
+        return MissionPlan(
+            mission_id=mission_id,
+            plan_version=plan_version,
+            recipe_id=recipe.id,
+            objective_summary=objective.strip()[:400],
+            required_artifact_kinds=[node.output_contract_kind for node in nodes],
+            nodes=nodes,
+            edges=self._compile_edges(selected, selected_ids),
+            budget=budget,
+            approval_policy=recipe.approval_policy,
+        )
+
+    @staticmethod
+    def _is_selected(spec: NodeSpec, objective: str) -> bool:
+        if spec.required:
+            return True
+        lowered = objective.lower()
+        return any(term.lower() in lowered for term in spec.trigger_terms)
+
+    def _compile_edges(self, selected: list[NodeSpec], selected_ids: set[str]) -> list[PlanEdge]:
+        edges: list[PlanEdge] = []
+        producing = [spec.id for spec in selected if spec.id != _EVALUATION_NODE_ID]
+        for spec in selected:
+            if spec.id == _EVALUATION_NODE_ID:
+                edges.extend(PlanEdge(source=source, target=spec.id) for source in producing)
+                continue
+            edges.extend(
+                PlanEdge(source=source, target=spec.id)
+                for source in spec.depends_on
+                if source in selected_ids
+            )
+        return edges
+
+    def _compile_node(
+        self,
+        spec: NodeSpec,
+        all_specs: list[NodeSpec],
+        selected_ids: set[str],
+        budget: BudgetPolicy,
+        requested_skills: list[str] | None,
+    ) -> PlanNode:
+        qualified_id, reason = self._choose_skill(spec, requested_skills)
+        contract = get_contract(spec.contract_kind)
+        upstream = {item.id: item for item in all_specs}
+        return PlanNode(
+            id=spec.id,
+            purpose=spec.purpose,
+            skill_refs=[qualified_id],
+            execution_mode=spec.execution_mode,
+            model_profile=spec.model_tier,
+            tool_policy="read" if spec.tools_enabled else "none",
+            input_artifact_kinds=[
+                upstream[source].contract_kind
+                for source in spec.depends_on
+                if source in selected_ids and source in upstream
+            ],
+            output_contract_kind=contract.kind,
+            retry_policy=RetryPolicy(),
+            timeout_seconds=min(budget.max_wall_clock_seconds, 900),
+            selection_reason=reason,
+        )
+
+    def _choose_skill(self, spec: NodeSpec, requested_skills: list[str] | None) -> tuple[str, str]:
+        for qualified_id in requested_skills or []:
+            descriptor = self._try_resolve(qualified_id)
+            if descriptor is not None:
+                return descriptor.qualified_id, f"user requested {descriptor.qualified_id}"
+            raise PlanCompilationError(
+                f"node {spec.id} cannot use requested skill {qualified_id}: it is not installed"
+            )
+        ranked: list[tuple[float, SkillDescriptor]] = []
+        for candidate in spec.candidate_skills:
+            descriptor = self._try_resolve(candidate)
+            if descriptor is None or descriptor.trust_state == "blocked":
+                continue
+            ranked.append((self.score_skill(spec, descriptor), descriptor))
+        if not ranked:
+            raise PlanCompilationError(
+                f"node {spec.id} has no installed candidate skill among {spec.candidate_skills}"
+            )
+        ranked.sort(key=lambda pair: (-pair[0], pair[1].qualified_id))
+        score, winner = ranked[0]
+        matched = spec.capability in winner.capabilities
+        prefix = (
+            f"capability match on {spec.capability}"
+            if matched
+            else f"fallback for {spec.capability} with no capability match"
+        )
+        return winner.qualified_id, f"{prefix}, trust {winner.trust_state}, score {score:.2f}"
+
+    def _try_resolve(self, qualified_id: str) -> SkillDescriptor | None:
+        name = qualified_id.split("/", 1)[-1]
+        try:
+            descriptor = self.resolver.resolve(name)
+        except SkillIdentityMismatchError as exc:
+            raise PlanCompilationError(f"skill {qualified_id} failed its identity check: {exc}") from exc
+        except SkillResolutionError:
+            return None
+        return descriptor if descriptor.qualified_id == qualified_id else None
+
+
+def plan_to_work_items(plan: MissionPlan) -> list[WorkItem]:
+    return [
+        WorkItem(
+            role=node.id,
+            label=node.id.replace("_", " ").title(),
+            task=node.purpose,
+            model_tier=node.model_profile or "balanced",
+            model="runtime-selected",
+            provider="raven",
+            plan_node_id=node.id,
+            skill_refs=list(node.skill_refs),
+        )
+        for node in plan.nodes
+    ]
+
+
+__all__ = ["MissionPlanner", "PlanCompilationError", "plan_to_work_items"]
