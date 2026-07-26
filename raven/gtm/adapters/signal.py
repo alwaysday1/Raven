@@ -122,14 +122,20 @@ def _excerpt_around(raw: str, url: str) -> str:
     return raw[start:end].strip()
 
 
-def build_signal_tools(service: GtmMissionService, mission_id: str) -> list[Tool]:
+def build_signal_tools(
+    service: GtmMissionService,
+    mission_id: str,
+    *,
+    search_tool: Any | None = None,
+    fetch_tool: Any | None = None,
+) -> list[Tool]:
     from raven.agent.tools.web import WebFetchTool, WebSearchTool
 
     return [
         MarketSignalSearchTool(
             service=service,
             mission_id=mission_id,
-            search_tool=WebSearchTool(),
-            fetch_tool=WebFetchTool(),
+            search_tool=search_tool or WebSearchTool(),
+            fetch_tool=fetch_tool or WebFetchTool(),
         )
     ]

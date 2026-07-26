@@ -261,6 +261,7 @@ class RavenMissionRunner:
             mission_id=mission_id,
             node=node,
             conversation=f"mission:{mission_id}:node:{node.id}:invocation:{invocation.id}",
+            extra_tools=self._signal_tools(mission_id, node),
             text=build_node_capsule(
                 objective=mission.objective,
                 node=node,
@@ -289,6 +290,7 @@ class RavenMissionRunner:
                 mission_id=mission_id,
                 node=node,
                 conversation=f"mission:{mission_id}:node:{node.id}:invocation:{invocation.id}:repair",
+                extra_tools=[],
                 text=build_repair_capsule(
                     objective=mission.objective,
                     node=node,
@@ -321,6 +323,7 @@ class RavenMissionRunner:
         usage_sink: dict[str, Any],
         text_sink: dict[str, str],
         tool_sink: list[str],
+        extra_tools: list[Any],
         max_iterations: int,
         tools_enabled: bool,
         max_output_tokens: int,
@@ -349,9 +352,25 @@ class RavenMissionRunner:
                     tools_enabled=tools_enabled,
                     max_output_tokens=max_output_tokens,
                     reasoning_effort=None if tools_enabled else "none",
+                    extra_tools=extra_tools,
                 )
         except TimeoutError as exc:
             raise RuntimeError(f"{node.id} exceeded the {timeout_seconds}-second execution limit") from exc
+
+    def _signal_tools(self, mission_id: str, node: PlanNode) -> list[Any]:
+        if node.tool_policy != "read":
+            return []
+        from raven.gtm.adapters.signal import build_signal_tools
+
+        registry = getattr(self.agent_loop, "tools", None)
+        return build_signal_tools(
+            self.service,
+            mission_id,
+            # Wrap the loop's own web tools so the mission search inherits the
+            # host's configured API keys and proxy instead of an unconfigured pair.
+            search_tool=registry.get("web_search") if registry is not None else None,
+            fetch_tool=registry.get("web_fetch") if registry is not None else None,
+        )
 
     def _resolve_node_skill(self, node: PlanNode) -> SkillDescriptor:
         for qualified_id in node.skill_refs:

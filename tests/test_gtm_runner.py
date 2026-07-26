@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from raven.agent.tools.base import Tool
+from raven.agent.tools.registry import ToolRegistry
 from raven.gtm.contracts import contract_for_artifact_kind, get_contract, validate_artifact
 from raven.gtm.models import BudgetPolicy, HostIdentity
 from raven.gtm.planner import MissionPlanner, plan_to_work_items
@@ -21,6 +23,7 @@ from raven.tui_rpc.methods.gtm import gtm_create
 
 _BUILTIN_SKILLS = Path("raven/memory_engine/skills")
 _FULL_LAUNCH = "Promote Raven with an executable 14-day content, SEO, PR, and outbound launch plan."
+_SIGNAL_URL = "https://example.test/signal"
 
 
 def _resolver(tmp_path: Path) -> SkillResolver:
@@ -78,6 +81,7 @@ class _AgentLoop:
     stream_modes: list[bool] = []
     conversations: list[str] = []
     reasoning_efforts: list[str | None] = []
+    injected_tools: list[tuple[str, list[str]]] = []
 
     async def run_turn(
         self,
@@ -92,6 +96,7 @@ class _AgentLoop:
         tools_enabled=True,
         max_output_tokens=None,
         reasoning_effort=None,
+        extra_tools=None,
     ):
         del emit, drain
         assert isinstance(req.text, str)
@@ -102,6 +107,7 @@ class _AgentLoop:
         self.stream_modes.append(stream)
         self.conversations.append(req.conversation)
         self.reasoning_efforts.append(reasoning_effort)
+        self.injected_tools.append((req.source.sender_id, [tool.name for tool in extra_tools or []]))
         if usage_sink is not None:
             usage_sink.update({"prompt_tokens": 100, "completion_tokens": 40, "cost_usd": 0.01})
         if text_sink is not None:
@@ -184,6 +190,44 @@ class _ToolCallingAgentLoop(_AgentLoop):
         await super().run_turn(req, emit, drain, **kwargs)
 
 
+class _FakeWebSearch(Tool):
+    name = "web_search"
+    description = "fake search"
+    parameters = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+
+    async def execute(self, **kwargs) -> str:
+        return f"Raven launch coverage\n{_SIGNAL_URL} Raven ships durable GTM missions with recorded evidence.\n"
+
+
+class _FakeWebFetch(Tool):
+    name = "web_fetch"
+    description = "fake fetch"
+    parameters = {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}
+
+    async def execute(self, **kwargs) -> str:
+        return "unused"
+
+
+class _SignalSearchingAgentLoop(_AgentLoop):
+    """Runs whatever tools the turn was lent, the way the real registry would."""
+
+    def __init__(self) -> None:
+        self.tools = ToolRegistry()
+        self.tools.register(_FakeWebSearch())
+        self.tools.register(_FakeWebFetch())
+        self.judge_capsule = ""
+
+    async def run_turn(self, req, emit, drain, **kwargs):
+        for index, tool in enumerate(kwargs.get("extra_tools") or [], start=1):
+            call_id = f"call-{index}"
+            await emit(ToolEvent(phase=ToolPhase.START, tool_call_id=call_id, name=tool.name))
+            result = await tool.execute(query="raven launch signals")
+            await emit(ToolEvent(phase=ToolPhase.COMPLETE, tool_call_id=call_id, result_preview=result[:80]))
+        if req.source.sender_id == "evaluation":
+            self.judge_capsule = req.text
+        await super().run_turn(req, emit, drain, **kwargs)
+
+
 class _FlakyPositioningAgentLoop(_AgentLoop):
     def __init__(self) -> None:
         self.failed_once = False
@@ -203,6 +247,7 @@ def _fresh(agent_loop: _AgentLoop) -> _AgentLoop:
     agent_loop.stream_modes = []
     agent_loop.conversations = []
     agent_loop.reasoning_efforts = []
+    agent_loop.injected_tools = []
     return agent_loop
 
 
@@ -319,8 +364,8 @@ async def test_invocation_records_only_the_tools_the_turn_actually_called(tmp_pa
 
     mission = service.get_mission(mission_id)
     signals = _invocation_for(mission, "market_signals")
-    # The catalog declares a tool the runtime never registers, so a declared-tools
-    # copy would put a never-called name on the provenance row.
+    # This node declares market_signal_search and the turn called only web_fetch,
+    # so a declared-tools copy would put an uncalled name on the provenance row.
     assert "market_signal_search" in SKILL_CATALOG["local/gtm-market-signals"].required_tools
     assert signals.tool_names == ["web_fetch"]
     assert signals.declared_tool_names == ["market_signal_search", "web_fetch"]
@@ -339,6 +384,66 @@ async def test_invocation_tool_names_stay_empty_when_no_tool_runs(tmp_path: Path
     assert signals.tool_names == []
     assert signals.declared_tool_names == ["market_signal_search", "web_fetch"]
     assert all(row.tool_names == [] for row in mission.skill_invocations)
+
+
+async def test_signal_tool_is_lent_only_to_read_policy_nodes(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    plan = service.get_mission(mission_id).plan
+    assert plan is not None
+    # The judge trails the producing nodes and must stay tool-free, so its turn
+    # is lent nothing at all.
+    assert agent_loop.injected_tools == [
+        (node.id, ["market_signal_search"] if node.tool_policy == "read" else []) for node in plan.nodes
+    ]
+    assert ("market_signals", ["market_signal_search"]) in agent_loop.injected_tools
+    assert ("evaluation", []) in agent_loop.injected_tools
+
+
+async def test_signal_tool_wraps_the_web_tools_the_loop_already_has(tmp_path: Path) -> None:
+    agent_loop = _fresh(_SignalSearchingAgentLoop())
+    service, mission_id = _planned(tmp_path)
+    runner = RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path))
+    plan = service.get_mission(mission_id).plan
+    assert plan is not None
+    read_node = next(node for node in plan.nodes if node.tool_policy == "read")
+    quiet_node = next(node for node in plan.nodes if node.tool_policy != "read")
+
+    tools = runner._signal_tools(mission_id, read_node)
+
+    assert [tool.name for tool in tools] == ["market_signal_search"]
+    # Reusing the loop's own web tools is what gives the mission search the host's
+    # configured API keys and proxy instead of an unconfigured pair.
+    assert tools[0].search_tool is agent_loop.tools.get("web_search")
+    assert tools[0].fetch_tool is agent_loop.tools.get("web_fetch")
+    # The name the runtime registers has to be the name the catalog declares.
+    assert tools[0].name in SKILL_CATALOG["local/gtm-market-signals"].required_tools
+    assert runner._signal_tools(mission_id, quiet_node) == []
+
+
+async def test_market_signals_node_records_evidence_the_judge_reads(tmp_path: Path) -> None:
+    agent_loop = _fresh(_SignalSearchingAgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert len(mission.evidence_records) == 1
+    record = mission.evidence_records[0]
+    assert record.source_url == _SIGNAL_URL
+    assert record.retrieved_with == "market_signal_search"
+    assert "Raven ships durable GTM missions" in record.excerpt
+    # Executed, not declared: the name lands on the row because the turn called it.
+    assert _invocation_for(mission, "market_signals").tool_names == ["market_signal_search"]
+    evaluation = mission.evaluations[-1]
+    assert f"{record.id} {record.source_url}" in agent_loop.judge_capsule
+    assert "No evidence was recorded." not in agent_loop.judge_capsule
+    assert evaluation.evidence_quality == 1.0
+    assert evaluation.metrics["evidence_count"] == 1.0
+    assert any(event.type == "evidence.recorded" for event in mission.events)
 
 
 async def test_evolution_proposal_names_the_capability_not_the_recipe_id(tmp_path: Path) -> None:

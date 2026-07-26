@@ -67,6 +67,10 @@ _Avoid_: "function" — a Tool is the agent-facing capability, not a Python func
 **Tool Registry** (`agent/tools/registry.py`):
 The name→`Tool` table the Agent Loop dispatches into: resolves a tool by name and runs
 its `execute` under a timeout, returning the string result or a structured error.
+One table serves every Turn and every session, so a caller-owned tool handed to
+`run_turn(extra_tools=...)` joins it for that Turn only and is removed again on the way
+out, raising path included; a name the table already holds is refused
+(`ToolInjectionConflictError`), never shadowed.
 
 **Deep Research** (`agent/tools/deep_research.py`):
 Opt-in tool delegating an open-ended research question to the MiroThinker API; returns a
@@ -258,10 +262,15 @@ Contract and returns a `ContractReport` of missing sections and failed validator
 **Evidence Record** (`gtm/models.py`):
 One retrieved external source standing behind a Mission claim: `source_url`, `title`, `excerpt`,
 `retrieved_with` (the tool that fetched it), `retrieved_at`, `content_digest`, and the
-`repeatable` / `sensitive` flags. `MarketSignalSearchTool` records one per result through
-`GtmMissionService.record_evidence`, which keeps a single row per `source_url` and lets a
-full-page fetch or a longer excerpt supersede a thinner earlier hit; the Independent Judge reads
-them alongside the Artifacts.
+`repeatable` / `sensitive` flags. `MarketSignalSearchTool` (`gtm/adapters/signal.py`) records one
+per result through `GtmMissionService.record_evidence`, which keeps a single row per `source_url`
+and lets a full-page fetch or a longer excerpt supersede a thinner earlier hit; the Independent
+Judge reads them alongside the Artifacts. `RavenMissionRunner._signal_tools` builds that tool
+around the Agent Loop's own `web_search` / `web_fetch` (so it inherits the host's keys and proxy)
+and lends it to a Plan Node whose `tool_policy` is `read` via `run_turn(extra_tools=...)`, for
+that Turn only. Nodes with `tool_policy: none` and the Independent Judge are lent nothing, so a
+Mission with no read-policy node records no Evidence and the Judge's `evidence_quality` stays
+`0.0`.
 _Avoid_: confusing it with the screenshot store in `gtm/evidence.py`, whose `EvidenceScreenshot`
 rows are read-only local image assets for proof pages and carry none of this retrieval lineage.
 
