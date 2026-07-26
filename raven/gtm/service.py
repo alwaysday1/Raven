@@ -10,6 +10,7 @@ from raven.gtm.models import (
     HostHandoff,
     HostIdentity,
     MissionEvent,
+    SkillInvocation,
     UsageTotals,
     WorkerRun,
     utc_now,
@@ -172,6 +173,66 @@ class GtmMissionService:
             return mission
 
         return self.store.mutate(mission_id, apply)
+
+    def open_skill_invocation(self, mission_id: str, invocation: SkillInvocation) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            mission.skill_invocations.append(invocation)
+            mission.events.append(
+                MissionEvent(
+                    type="skill.invoked",
+                    actor=invocation.host.label,
+                    message=f"Invoked {invocation.skill_id} for work item {invocation.work_item_id}.",
+                    data={
+                        "invocation_id": invocation.id,
+                        "skill_id": invocation.skill_id,
+                        "content_digest": invocation.content_digest,
+                    },
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def close_skill_invocation(
+        self,
+        mission_id: str,
+        invocation_id: str,
+        *,
+        outcome: str,
+        token_usage: UsageTotals | None = None,
+        output_artifact_ids: list[str] | None = None,
+        tool_names: list[str] | None = None,
+    ) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            invocation = next((item for item in mission.skill_invocations if item.id == invocation_id), None)
+            if invocation is None:
+                raise MissionNotFoundError(invocation_id)
+            invocation.outcome = outcome
+            invocation.finished_at = utc_now()
+            if token_usage is not None:
+                invocation.token_usage = token_usage
+            if output_artifact_ids is not None:
+                invocation.output_artifact_ids = list(output_artifact_ids)
+            if tool_names is not None:
+                invocation.tool_names = list(tool_names)
+            mission.events.append(
+                MissionEvent(
+                    type="skill.completed",
+                    actor=invocation.host.label,
+                    message=f"{invocation.skill_id} finished with outcome {outcome}.",
+                    data={"invocation_id": invocation.id, "skill_id": invocation.skill_id},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def get_skill_invocation(self, mission_id: str, invocation_id: str) -> SkillInvocation:
+        mission = self.get_mission(mission_id)
+        invocation = next((item for item in mission.skill_invocations if item.id == invocation_id), None)
+        if invocation is None:
+            raise MissionNotFoundError(invocation_id)
+        return invocation
 
     def record_evaluation(self, mission_id: str, evaluation: EvaluationResult) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:

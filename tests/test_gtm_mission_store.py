@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -194,3 +195,28 @@ def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path:
     assert retried.usage.input_tokens == 10
     assert len(retried.artifacts) == 1
     assert retried.events[-1].type == "mission.resumed"
+
+
+def test_store_loads_missions_without_skill_invocations(tmp_path) -> None:
+    path = tmp_path / "missions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "missions": [
+                    {
+                        "id": "mission_legacy",
+                        "title": "Legacy",
+                        "objective": "Legacy objective.",
+                        "brand": "Raven",
+                        "leader": {"platform": "raven", "label": "Raven"},
+                        "created_at": "2026-07-01T00:00:00+00:00",
+                        "updated_at": "2026-07-01T00:00:00+00:00",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    mission = GtmMissionStore(path).get("mission_legacy")
+    assert mission.skill_invocations == []

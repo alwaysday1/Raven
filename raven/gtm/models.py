@@ -46,6 +46,27 @@ class UsageTotals(StrictModel):
     cost_usd: float = 0.0
 
 
+InvocationOutcome = Literal["running", "success", "partial", "failed", "cancelled"]
+
+
+class SkillInvocation(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("skillrun"))
+    work_item_id: str
+    skill_id: str
+    skill_version: str | None = None
+    content_digest: str
+    host: HostIdentity
+    model: str | None = None
+    provider: str | None = None
+    tool_names: list[str] = Field(default_factory=list)
+    input_artifact_ids: list[str] = Field(default_factory=list)
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    token_usage: UsageTotals = Field(default_factory=UsageTotals)
+    outcome: InvocationOutcome = "running"
+    started_at: str = Field(default_factory=utc_now)
+    finished_at: str | None = None
+
+
 class WorkerRun(StrictModel):
     id: str = Field(default_factory=lambda: new_id("worker"))
     role: str
@@ -69,6 +90,7 @@ class Artifact(StrictModel):
     summary: str
     content: str
     producer_worker_id: str | None = None
+    producer_invocation_id: str | None = None
     evidence: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now)
 
@@ -119,6 +141,7 @@ class GtmMission(StrictModel):
     evolutions: list[EvolutionProposal] = Field(default_factory=list)
     capabilities: dict[str, str] = Field(default_factory=dict)
     handoffs: list[HostHandoff] = Field(default_factory=list)
+    skill_invocations: list[SkillInvocation] = Field(default_factory=list)
     events: list[MissionEvent] = Field(default_factory=list)
     usage: UsageTotals = Field(default_factory=UsageTotals)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -133,7 +156,9 @@ __all__ = [
     "GtmMission",
     "HostHandoff",
     "HostIdentity",
+    "InvocationOutcome",
     "MissionEvent",
+    "SkillInvocation",
     "UsageTotals",
     "WorkerRun",
     "new_id",
