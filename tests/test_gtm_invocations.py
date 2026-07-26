@@ -3,8 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from raven.gtm.models import Artifact, HostIdentity, SkillInvocation, UsageTotals
+from raven.gtm.models import Artifact, HostIdentity, SkillInvocation, UsageTotals, WorkItem
 from raven.gtm.service import GtmMissionService
 from raven.gtm.store import GtmMissionStore, MissionNotFoundError
 
@@ -102,9 +103,43 @@ def test_close_unknown_invocation_raises(tmp_path: Path) -> None:
         service.close_skill_invocation(mission.id, "skillrun_absent", outcome="success")
 
 
-def test_work_item_carries_plan_node_skill_refs_and_host(tmp_path: Path) -> None:
-    from raven.gtm.models import WorkItem
+def test_close_invocation_rejects_an_outcome_outside_the_literal(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    mission = _mission(service)
+    invocation = _invocation()
+    service.open_skill_invocation(mission.id, invocation)
 
+    with pytest.raises(ValidationError):
+        service.close_skill_invocation(mission.id, invocation.id, outcome="done")
+
+    reloaded = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    row = reloaded.get_skill_invocation(mission.id, invocation.id)
+    assert row.outcome == "running"
+    assert row.finished_at is None
+
+
+def test_update_work_item_rejects_a_status_outside_the_literal(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    mission = _mission(service)
+    item = WorkItem(
+        role="market_signals",
+        label="Market signals",
+        task="Collect sourced market signals.",
+        model_tier="fast",
+        model="runtime-selected",
+        provider="raven",
+    )
+    service.add_work_item(mission.id, item)
+
+    with pytest.raises(ValidationError):
+        service.update_work_item(mission.id, item.id, status="done")
+
+    reloaded = GtmMissionService(GtmMissionStore(tmp_path / "missions.json")).get_mission(mission.id)
+    assert [entry.status for entry in reloaded.work_items] == ["queued"]
+    assert not any(event.type == "work_item.done" for event in reloaded.events)
+
+
+def test_work_item_carries_plan_node_skill_refs_and_host(tmp_path: Path) -> None:
     service = _service(tmp_path)
     mission = _mission(service)
     item = WorkItem(

@@ -18,7 +18,10 @@ def new_id(prefix: str) -> str:
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # validate_assignment keeps a mutation as strict as construction: every mission
+    # is revalidated on every store read, so one out-of-Literal write persisted
+    # through an attribute assignment would break reads for all missions.
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
 HostPlatform = Literal["codex", "claude_code", "raven"]
