@@ -117,6 +117,15 @@ CONTRACTS: dict[str, ArtifactContract] = {
         "Positioning brief",
         rubric=["Positioning is differentiated against a named alternative."],
     ),
+    "strategy_review": _contract(
+        "strategy_review",
+        "Strategy review",
+        rubric=[
+            "Names the single assumption that would collapse the positioning if false.",
+            "Every gap between what the evidence establishes and what the positioning asserts is called out.",
+            "Recommended decisions are ranked and costed, not just listed.",
+        ],
+    ),
     "campaign_plan": _contract(
         "campaign_plan",
         "Campaign execution plan",

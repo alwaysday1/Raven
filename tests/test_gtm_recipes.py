@@ -17,7 +17,7 @@ def test_gtm_recipe_exposes_required_and_optional_nodes() -> None:
     assert recipe.capability == "gtm.launch"
     required = [node.id for node in recipe.nodes if node.required]
     optional = [node.id for node in recipe.nodes if not node.required]
-    assert required == ["market_signals", "positioning", "evaluation"]
+    assert required == ["market_signals", "positioning", "strategy_review", "evaluation"]
     assert "campaign" in optional
     assert "content" in optional
 
@@ -65,3 +65,27 @@ def test_catalog_entries_exist_for_every_first_party_candidate() -> None:
 def test_unknown_recipe_raises() -> None:
     with pytest.raises(ValueError, match="unknown mission recipe"):
         get_recipe("gtm.absent.v1")
+
+
+def test_strategy_review_is_a_required_judge_node_between_positioning_and_campaign() -> None:
+    recipe = get_recipe("gtm.launch.v1")
+    ids = [node.id for node in recipe.nodes]
+    assert ids == ["market_signals", "positioning", "strategy_review", "content", "campaign", "evaluation"]
+    gate = next(node for node in recipe.nodes if node.id == "strategy_review")
+    assert gate.required
+    assert gate.model_tier == "judge"
+    assert gate.contract_kind == "strategy_review"
+    assert gate.depends_on == ["positioning"]
+    assert not gate.tools_enabled
+
+
+def test_content_and_campaign_run_after_the_strategy_gate() -> None:
+    recipe = get_recipe("gtm.launch.v1")
+    for node_id in ("content", "campaign"):
+        assert next(node for node in recipe.nodes if node.id == node_id).depends_on == ["strategy_review"]
+
+
+def test_content_node_prefers_the_dedicated_content_skill() -> None:
+    content = next(node for node in get_recipe("gtm.launch.v1").nodes if node.id == "content")
+    assert content.candidate_skills == ["local/gtm-content-plan", "local/gtm-campaign-plan"]
+    assert SKILL_CATALOG["local/gtm-content-plan"].capabilities == ["gtm.content.seo-content"]

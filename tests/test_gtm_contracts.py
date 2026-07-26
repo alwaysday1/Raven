@@ -119,3 +119,11 @@ def test_validate_artifact_raises_on_unknown_validator_ref() -> None:
     )
     with pytest.raises(ValueError, match="not_a_real_validator"):
         validate_artifact(contract, _SECTIONS)
+
+
+def test_strategy_review_contract_requires_sections_without_extra_validators() -> None:
+    contract = get_contract("strategy_review")
+    assert contract.required_sections == list(REQUIRED_SECTIONS)
+    assert contract.validator_refs == []
+    assert contract.acceptance_rubric
+    assert validate_artifact(contract, _SECTIONS).ok

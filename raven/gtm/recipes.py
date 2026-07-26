@@ -54,6 +54,16 @@ SKILL_CATALOG: dict[str, SkillCatalogEntry] = {
         risk_level="read",
         trust_state="trusted",
     ),
+    "local/gtm-strategy-review": SkillCatalogEntry(
+        capabilities=["gtm.governance.strategy-review"],
+        risk_level="read",
+        trust_state="trusted",
+    ),
+    "local/gtm-content-plan": SkillCatalogEntry(
+        capabilities=["gtm.content.seo-content"],
+        risk_level="read",
+        trust_state="trusted",
+    ),
 }
 
 
@@ -83,12 +93,23 @@ RECIPES: dict[str, Recipe] = {
                 model_tier="premium",
             ),
             NodeSpec(
+                id="strategy_review",
+                purpose="Challenge the positioning and recommend the highest-leverage strategic decisions before anything is built on it.",
+                capability="gtm.governance.strategy-review",
+                contract_kind="strategy_review",
+                candidate_skills=["local/gtm-strategy-review"],
+                depends_on=["positioning"],
+                required=True,
+                model_tier="judge",
+                execution_mode="subagent",
+            ),
+            NodeSpec(
                 id="content",
                 purpose="Plan the content and SEO assets that carry the positioning to the audience.",
                 capability="gtm.content.seo-content",
                 contract_kind="content_plan",
-                candidate_skills=["local/gtm-campaign-plan"],
-                depends_on=["positioning"],
+                candidate_skills=["local/gtm-content-plan", "local/gtm-campaign-plan"],
+                depends_on=["strategy_review"],
                 trigger_terms=["content", "seo", "geo", "blog", "内容", "文章"],
                 model_tier="balanced",
             ),
@@ -98,7 +119,7 @@ RECIPES: dict[str, Recipe] = {
                 capability="gtm.strategy.launch-strategy",
                 contract_kind="campaign_plan",
                 candidate_skills=["local/gtm-campaign-plan"],
-                depends_on=["positioning"],
+                depends_on=["strategy_review"],
                 trigger_terms=["launch", "campaign", "14", "outbound", "pr", "推广", "发布", "计划"],
                 model_tier="balanced",
             ),
