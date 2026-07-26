@@ -67,9 +67,15 @@ _Avoid_: "function" — a Tool is the agent-facing capability, not a Python func
 **Tool Registry** (`agent/tools/registry.py`):
 The name→`Tool` table the Agent Loop dispatches into: resolves a tool by name and runs
 its `execute` under a timeout, returning the string result or a structured error.
-One table serves every Turn and every session, so a caller-owned tool handed to
-`run_turn(extra_tools=...)` joins it for that Turn only and is removed again on the way
-out, raising path included; a name the table already holds is refused
+One table serves every Turn and every session, and each Agent Loop iteration rebuilds its
+tool definitions from it. A caller-owned tool handed to `run_turn(extra_tools=...)` is
+therefore bounded in duration, not in identity: it is removed by the time that Turn returns
+(raising and cancelled paths included), so no later Turn can reach it, but while the Turn
+runs any Turn overlapping it on the same loop is offered the name too (the Scheduler
+serialises Turns per conversation, not per loop). A tool only its borrower may spend closes
+that window itself by exposing `authorize_turn` / `reset_turn_authorization`, which the
+injection seam grants in the borrowing Turn's asyncio task alone; the tool refuses a call
+that arrives without it. A name the table already holds is refused
 (`ToolInjectionConflictError`), never shadowed.
 
 **Deep Research** (`agent/tools/deep_research.py`):
@@ -267,8 +273,11 @@ per result through `GtmMissionService.record_evidence`, which keeps a single row
 and lets a full-page fetch or a longer excerpt supersede a thinner earlier hit; the Independent
 Judge reads them alongside the Artifacts. `RavenMissionRunner._signal_tools` builds that tool
 around the Agent Loop's own `web_search` / `web_fetch` (so it inherits the host's keys and proxy)
-and lends it to a Plan Node whose `tool_policy` is `read` via `run_turn(extra_tools=...)`, for
-that Turn only. Nodes with `tool_policy: none` and the Independent Judge are lent nothing, so a
+and lends it to a Plan Node whose `tool_policy` is `read` via `run_turn(extra_tools=...)`. A
+Turn overlapping that node on the same loop is still offered the name (see Tool Registry), so
+the tool itself refuses any call that does not carry the borrowing Turn's authorization and
+records nothing for it -- otherwise a chat Turn's search would file Evidence against the
+running Mission. Nodes with `tool_policy: none` and the Independent Judge are lent nothing, so a
 Mission with no read-policy node records no Evidence and the Judge's `evidence_quality` stays
 `0.0`.
 _Avoid_: confusing it with the screenshot store in `gtm/evidence.py`, whose `EvidenceScreenshot`

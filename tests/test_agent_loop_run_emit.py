@@ -431,6 +431,82 @@ async def test_run_turn_refuses_two_extra_tools_with_the_same_name(tmp_path):
     assert not loop.tools.has("mission_signal")
 
 
+class _TurnBoundTool(Tool):
+    """An injected tool that refuses a call from outside the turn that lent it.
+
+    Mirrors MarketSignalSearchTool: the registry entry is visible to every
+    overlapping turn, so the tool itself gates on a ContextVar the injection seam
+    sets in the borrowing turn's task and nowhere else.
+    """
+
+    def __init__(self) -> None:
+        from contextvars import ContextVar
+
+        self._lent = ContextVar("turn_bound_tool_lent", default=False)
+        self.results: list[str] = []
+
+    @property
+    def name(self) -> str:
+        return "turn_bound"
+
+    @property
+    def description(self) -> str:
+        return "callable only inside the turn that lent it"
+
+    @property
+    def parameters(self) -> dict:
+        return {"type": "object", "properties": {}, "required": []}
+
+    def authorize_turn(self):
+        return self._lent.set(True)
+
+    def reset_turn_authorization(self, token) -> None:
+        self._lent.reset(token)
+
+    def lent_now(self) -> bool:
+        return self._lent.get()
+
+    async def execute(self, **kwargs) -> str:
+        result = "lent" if self._lent.get() else "refused"
+        self.results.append(result)
+        return result
+
+
+async def test_run_turn_authorizes_an_injected_tool_for_the_turn_that_lent_it(tmp_path):
+    # The registry cannot hide the injected name from an overlapping turn, so the
+    # loop hands the borrowing turn an authorization the tool can check instead.
+    loop = AgentLoop(provider=_calls_tool_then_answers("turn_bound"), workspace=tmp_path)
+    _stub_edges(loop)
+    tool = _TurnBoundTool()
+    assert tool.lent_now() is False
+
+    await loop.run_turn(_req("hi"), _EmitCollector(), _drain, extra_tools=[tool])
+
+    assert tool.results == ["lent"]
+    assert tool.lent_now() is False  # the authorization ends with the turn
+
+
+async def test_run_turn_resets_an_injected_tool_authorization_when_the_turn_raises(tmp_path):
+    # Same guarantee as the unregister: a provider outage must not leave the
+    # authorization set in the caller's context, where a later call would inherit it.
+    class _BoomStreamProvider:
+        async def chat_stream(self, **kwargs):
+            raise RuntimeError("mid-turn boom")
+            yield  # unreachable; makes this an async generator
+
+        def get_default_model(self) -> str:
+            return "fake/model"
+
+    loop = AgentLoop(provider=_BoomStreamProvider(), workspace=tmp_path)
+    _stub_edges(loop)
+    tool = _TurnBoundTool()
+
+    with pytest.raises(RuntimeError):
+        await loop.run_turn(_req("hi"), _EmitCollector(), _drain, extra_tools=[tool])
+
+    assert tool.lent_now() is False
+
+
 async def test_run_turn_without_extra_tools_leaves_the_registry_alone(tmp_path):
     # The seam is opt-in: every existing caller passes nothing and sees no change.
     loop = AgentLoop(provider=_FakeStreamProvider([StreamDelta(content="hi")]), workspace=tmp_path)

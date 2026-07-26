@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextvars import ContextVar
 from typing import Any
 
 from raven.agent.tools.base import Tool
@@ -47,8 +48,27 @@ class MarketSignalSearchTool(Tool):
         self.mission_id = mission_id
         self.search_tool = search_tool
         self.fetch_tool = fetch_tool
+        self._lent_to_turn: ContextVar[bool] = ContextVar("market_signal_search_lent", default=False)
+
+    def authorize_turn(self):
+        """Mark this tool spendable, for the calling turn's task only.
+
+        The Agent Loop lends the tool through one registry shared with every turn
+        on the loop, so an overlapping conversation is offered the name while a
+        mission node runs. Without this gate that turn's call would file an
+        EvidenceRecord against a mission it has nothing to do with.
+        """
+        return self._lent_to_turn.set(True)
+
+    def reset_turn_authorization(self, token) -> None:
+        self._lent_to_turn.reset(token)
 
     async def execute(self, **kwargs: Any) -> str:
+        if not self._lent_to_turn.get():
+            return (
+                f"Error: market_signal_search was called outside its mission node turn "
+                f"(mission {self.mission_id}) and recorded nothing. Use web_search instead."
+            )
         query = str(kwargs.get("query", "")).strip()
         if not query:
             return "market_signal_search requires a non-empty query."

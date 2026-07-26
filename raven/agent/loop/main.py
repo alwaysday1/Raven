@@ -1147,11 +1147,22 @@ class AgentLoop:
     def _turn_scoped_tools(self, tools: "Sequence[Tool] | None") -> "Iterator[None]":
         """Register ``tools`` for the body only, then remove them again.
 
-        The ToolRegistry is one shared table for every turn and every session, so
-        a caller-owned tool (e.g. a GTM mission's evidence-recording search, which
-        carries a mission id and a service handle) must be gone by the time the
-        turn returns — on the raising path too, or one provider outage leaves it
-        callable in unrelated conversations.
+        The bound this gives is a *duration*, not an identity. The ToolRegistry is
+        one shared table for every turn and every session, and each iteration
+        rebuilds its tool definitions from it, so while this body runs any turn
+        overlapping it on this loop is offered the injected name too (turns are
+        serialised per conversation, not per loop — see ``spine/scheduler.py``).
+        What is guaranteed is that the entry is gone by the time the turn returns,
+        on the raising and cancelled paths as well, so no *later* turn can reach it.
+
+        A caller-owned tool that must not be spent by an overlapping turn (e.g. a
+        GTM mission's evidence-recording search, which files every result against
+        one mission id) therefore closes the gap itself: it exposes
+        ``authorize_turn`` / ``reset_turn_authorization``, and the pair is granted
+        here — synchronously, in the asyncio task running this turn — so the
+        authorization reaches that turn's tool calls and no other task's. The tool
+        refuses a call that arrives without it. Tools that skip the hook keep the
+        weaker duration-only bound.
 
         A name already registered raises ToolInjectionConflictError and nothing is
         registered, so a partly-applied batch can never shadow a built-in either.
@@ -1167,11 +1178,17 @@ class AgentLoop:
             seen.add(tool.name)
         if taken:
             raise ToolInjectionConflictError(f"cannot inject already-registered tool name(s): {', '.join(taken)}")
+        granted: list[tuple[Any, Any]] = []
         for tool in tools:
             self.tools.register(tool)
+            authorize = getattr(tool, "authorize_turn", None)
+            if authorize is not None:
+                granted.append((tool, authorize()))
         try:
             yield
         finally:
+            for tool, token in granted:
+                tool.reset_turn_authorization(token)
             for tool in tools:
                 self.tools.unregister(tool.name)
 
@@ -2358,10 +2375,13 @@ class AgentLoop:
         is threaded into the agent loop and consumed at the top of each iteration.
 
         ``extra_tools`` lends the turn a caller-built tool the loop knows nothing
-        about (a GTM mission's evidence-recording search, say): it joins the
-        registry for this turn only and is removed again on the way out — see
-        ``_turn_scoped_tools`` for the lifetime and the name-collision rule. Like
-        every built-in it is offered to the model only when ``tools_enabled``.
+        about (a GTM mission's evidence-recording search, say): it joins the shared
+        registry until this turn returns and is removed again on the way out. A
+        turn overlapping this one on the same loop is offered the name for that
+        window, so a tool that only its borrower may spend gates on the
+        authorization ``_turn_scoped_tools`` grants — see there for the lifetime,
+        that gate, and the name-collision rule. Like every built-in it is offered
+        to the model only when ``tools_enabled``.
         """
         from raven.proactive_engine.schedulers.cron.tool import CronTool
         from raven.spine.events import (

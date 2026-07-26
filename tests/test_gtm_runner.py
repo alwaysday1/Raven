@@ -221,7 +221,13 @@ class _SignalSearchingAgentLoop(_AgentLoop):
         for index, tool in enumerate(kwargs.get("extra_tools") or [], start=1):
             call_id = f"call-{index}"
             await emit(ToolEvent(phase=ToolPhase.START, tool_call_id=call_id, name=tool.name))
-            result = await tool.execute(query="raven launch signals")
+            # Mirror AgentLoop._turn_scoped_tools: a lent tool answers a call only
+            # from the turn that borrowed it, so the fake has to lend it too.
+            token = tool.authorize_turn()
+            try:
+                result = await tool.execute(query="raven launch signals")
+            finally:
+                tool.reset_turn_authorization(token)
             await emit(ToolEvent(phase=ToolPhase.COMPLETE, tool_call_id=call_id, result_preview=result[:80]))
         if req.source.sender_id == "evaluation":
             self.judge_capsule = req.text
