@@ -123,6 +123,7 @@ class IndependentJudge:
     async def evaluate(self, mission_id: str) -> EvaluationResult:
         mission = self.service.get_mission(mission_id)
         descriptor = self.resolver.resolve(self.skill_name)
+        budget = mission.plan.budget if mission.plan is not None else None
         required_kinds = list(mission.plan.required_artifact_kinds) if mission.plan is not None else []
         judged_artifacts = [
             artifact for artifact in mission.artifacts if artifact.kind != _EVALUATION_CONTRACT_KIND
@@ -138,6 +139,8 @@ class IndependentJudge:
             (item for item in mission.work_items if (item.plan_node_id or item.role) == _EVALUATION_NODE_ID),
             None,
         )
+        if evaluation_item is not None:
+            self.service.update_work_item(mission_id, evaluation_item.id, status="running")
         invocation = SkillInvocation(
             work_item_id=evaluation_item.id if evaluation_item is not None else _EVALUATION_NODE_ID,
             skill_id=descriptor.qualified_id,
@@ -150,10 +153,26 @@ class IndependentJudge:
         )
         self.service.open_skill_invocation(mission_id, invocation)
         contract = get_contract(_EVALUATION_CONTRACT_KIND)
+        # Bound the judge by the same mission budget the node path uses, rather than
+        # a bare constant: the timeout follows the node formula (planner.py) and the
+        # output ceiling is the larger of the mission budget and the contract floor
+        # (runner.py's _produce_artifact). A mission with no compiled plan keeps the
+        # previous fixed defaults.
+        timeout_seconds = (
+            min(budget.max_wall_clock_seconds, _JUDGE_MAX_WALL_CLOCK_CAP)
+            if budget is not None
+            else _JUDGE_TIMEOUT_SECONDS
+        )
+        base_output_tokens = budget.max_output_tokens if budget is not None else _DEFAULT_MAX_OUTPUT_TOKENS
+        max_output_tokens = (
+            max(base_output_tokens, contract.max_output_tokens)
+            if contract.max_output_tokens is not None
+            else base_output_tokens
+        )
         usage_sink: dict[str, Any] = {}
         text_sink: dict[str, str] = {}
         try:
-            async with asyncio.timeout(_JUDGE_TIMEOUT_SECONDS):
+            async with asyncio.timeout(timeout_seconds):
                 await self.agent_loop.run_turn(
                     TurnRequest(
                         origin=Origin.SUBAGENT,
@@ -184,65 +203,71 @@ class IndependentJudge:
                     text_sink=text_sink,
                     max_iterations=1,
                     tools_enabled=False,
-                    max_output_tokens=contract.max_output_tokens or _JUDGE_MAX_OUTPUT_TOKENS,
+                    max_output_tokens=max_output_tokens,
                     reasoning_effort="none",
                 )
-        except TimeoutError as exc:
-            self.service.close_skill_invocation(mission_id, invocation.id, outcome="failed")
-            raise RuntimeError(
-                f"evaluation exceeded the {_JUDGE_TIMEOUT_SECONDS}-second execution limit"
-            ) from exc
-        except Exception:
-            self.service.close_skill_invocation(mission_id, invocation.id, outcome="failed")
-            raise
-        content = text_sink.get("text", "").strip()
-        coverage = self._coverage(required_kinds, missing)
-        verdict = self._final_verdict(
-            extract_review_verdict(content),
-            missing=missing,
-            content=content,
-            contract_ok=validate_artifact(contract, content).ok,
-        )
-        evaluation = EvaluationResult(
-            evaluator=descriptor.qualified_id,
-            verdict=verdict,
-            score_after=coverage,
-            findings=self._findings(content),
-            metrics={
-                "artifact_count": float(len(judged_artifacts)),
-                "evidence_count": float(len(mission.evidence_records)),
-            },
-            objective_coverage=coverage,
-            evidence_quality=1.0 if mission.evidence_records else 0.0,
-            missing_requirements=missing,
-        )
-        self.service.record_evaluation(mission_id, evaluation)
-        output_artifact_ids: list[str] = []
-        if content:
-            artifact = Artifact(
-                kind=contract.kind,
-                title=contract.title,
-                summary=f"Verdict: {verdict}.",
+            content = text_sink.get("text", "").strip()
+            coverage = self._coverage(required_kinds, missing)
+            verdict = self._final_verdict(
+                extract_review_verdict(content),
+                missing=missing,
                 content=content,
-                producer_worker_id=evaluation_item.id if evaluation_item is not None else None,
-                producer_invocation_id=invocation.id,
-                evidence=[record.id for record in mission.evidence_records[:_EVIDENCE_LIMIT]]
-                or [reviewed.id for reviewed in judged_artifacts],
+                contract_ok=validate_artifact(contract, content).ok,
             )
-            self.service.add_artifact(mission_id, artifact)
-            output_artifact_ids.append(artifact.id)
+            evaluation = EvaluationResult(
+                evaluator=descriptor.qualified_id,
+                verdict=verdict,
+                score_after=coverage,
+                findings=self._findings(content),
+                metrics={
+                    "artifact_count": float(len(judged_artifacts)),
+                    "evidence_count": float(len(mission.evidence_records)),
+                },
+                objective_coverage=coverage,
+                evidence_quality=1.0 if mission.evidence_records else 0.0,
+                missing_requirements=missing,
+            )
+            self.service.record_evaluation(mission_id, evaluation)
+            output_artifact_ids: list[str] = []
+            if content:
+                artifact = Artifact(
+                    kind=contract.kind,
+                    title=contract.title,
+                    summary=f"Verdict: {verdict}.",
+                    content=content,
+                    producer_worker_id=evaluation_item.id if evaluation_item is not None else None,
+                    producer_invocation_id=invocation.id,
+                    evidence=[record.id for record in mission.evidence_records[:_EVIDENCE_LIMIT]]
+                    or [reviewed.id for reviewed in judged_artifacts],
+                )
+                self.service.add_artifact(mission_id, artifact)
+                output_artifact_ids.append(artifact.id)
+        except TimeoutError as exc:
+            self.service.close_skill_invocation(
+                mission_id, invocation.id, outcome="failed", token_usage=self._usage_totals(usage_sink)
+            )
+            raise RuntimeError(f"evaluation exceeded the {timeout_seconds}-second execution limit") from exc
+        except Exception:
+            self.service.close_skill_invocation(
+                mission_id, invocation.id, outcome="failed", token_usage=self._usage_totals(usage_sink)
+            )
+            raise
         self.service.close_skill_invocation(
             mission_id,
             invocation.id,
             outcome="success" if content else "failed",
-            token_usage=UsageTotals(
-                input_tokens=int(usage_sink.get("prompt_tokens", 0) or 0),
-                output_tokens=int(usage_sink.get("completion_tokens", 0) or 0),
-                cost_usd=float(usage_sink.get("cost_usd", 0.0) or 0.0),
-            ),
+            token_usage=self._usage_totals(usage_sink),
             output_artifact_ids=output_artifact_ids,
         )
         return evaluation
+
+    @staticmethod
+    def _usage_totals(usage_sink: dict[str, Any]) -> UsageTotals:
+        return UsageTotals(
+            input_tokens=int(usage_sink.get("prompt_tokens", 0) or 0),
+            output_tokens=int(usage_sink.get("completion_tokens", 0) or 0),
+            cost_usd=float(usage_sink.get("cost_usd", 0.0) or 0.0),
+        )
 
     @staticmethod
     def _coverage(required_kinds: list[str], missing: list[str]) -> float:

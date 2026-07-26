@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from raven.gtm.contracts import contract_for_artifact_kind, validate_artifact
+from raven.gtm.contracts import contract_for_artifact_kind, get_contract, validate_artifact
 from raven.gtm.models import BudgetPolicy, HostIdentity
 from raven.gtm.planner import MissionPlanner, plan_to_work_items
 from raven.gtm.recipes import SKILL_CATALOG
@@ -140,6 +140,13 @@ class _StallingAgentLoop(_AgentLoop):
         await asyncio.sleep(30)
 
 
+class _ExplodingJudgeAgentLoop(_AgentLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        if req.source.sender_id == "evaluation":
+            raise RuntimeError("judge turn exploded")
+        await super().run_turn(req, emit, drain, **kwargs)
+
+
 class _FlakyPositioningAgentLoop(_AgentLoop):
     def __init__(self) -> None:
         self.failed_once = False
@@ -204,6 +211,11 @@ async def test_tools_are_enabled_only_for_read_policy_nodes(tmp_path: Path) -> N
     assert [node.model_profile for node in plan.nodes][0] == "fast"
 
 
+def _expected_output_budget(base: int, kind: str) -> int:
+    floor = get_contract(kind).max_output_tokens
+    return max(base, floor) if floor is not None else base
+
+
 async def test_output_token_floor_boosts_campaign_and_judge_nodes(tmp_path: Path) -> None:
     agent_loop = _fresh(_AgentLoop())
     service, mission_id = _planned(tmp_path)
@@ -214,16 +226,29 @@ async def test_output_token_floor_boosts_campaign_and_judge_nodes(tmp_path: Path
     assert plan is not None
     kinds = [node.output_contract_kind for node in plan.nodes]
     assert "campaign_plan" in kinds
-    assert any(kind in ("strategy_review", "launch_evaluation") for kind in kinds)
-    expected = [
-        4096
-        if kind == "campaign_plan"
-        else 3072
-        if kind in ("strategy_review", "launch_evaluation")
-        else 2048
-        for kind in kinds
-    ]
+    assert "launch_evaluation" in kinds
+    base = plan.budget.max_output_tokens
+    expected = [_expected_output_budget(base, kind) for kind in kinds]
     assert agent_loop.output_budgets == expected
+    # The judge slot must follow exactly the same floor rule as every producing node.
+    judge_index = kinds.index("launch_evaluation")
+    assert agent_loop.output_budgets[judge_index] == _expected_output_budget(base, "launch_evaluation")
+
+
+async def test_output_token_floor_tracks_a_budget_above_every_contract_floor(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path, budget=BudgetPolicy(max_output_tokens=8192))
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    plan = service.get_mission(mission_id).plan
+    assert plan is not None
+    kinds = [node.output_contract_kind for node in plan.nodes]
+    judge_index = kinds.index("launch_evaluation")
+    # A budget above every contract floor must flow straight through for every
+    # node, including the judge - proving the two formulas cannot diverge.
+    assert agent_loop.output_budgets[judge_index] == 8192
+    assert all(budget == 8192 for budget in agent_loop.output_budgets)
 
 
 async def test_runner_repairs_incomplete_artifact_before_recording(tmp_path: Path) -> None:
@@ -275,6 +300,19 @@ async def test_evaluation_work_item_completes_with_the_judge_verdict(tmp_path: P
     assert next(row for row in mission.skill_invocations if row.work_item_id == item.id).skill_id == (
         "local/gtm-deliverable-judge"
     )
+
+
+async def test_judge_failure_marks_the_evaluation_item_failed_not_queued(tmp_path: Path) -> None:
+    agent_loop = _fresh(_ExplodingJudgeAgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.status == "failed"
+    item = next(entry for entry in mission.work_items if entry.plan_node_id == "evaluation")
+    assert item.status == "failed"
+    assert "judge turn exploded" in (item.summary or "")
 
 
 async def test_node_timeout_fails_the_mission_and_closes_the_invocation(tmp_path: Path) -> None:

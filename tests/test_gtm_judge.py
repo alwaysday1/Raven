@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from raven.gtm.judge import IndependentJudge, build_judge_capsule
-from raven.gtm.models import Artifact, EvidenceRecord, HostIdentity, MissionPlan, PlanNode
+from raven.gtm.models import Artifact, BudgetPolicy, EvidenceRecord, HostIdentity, MissionPlan, PlanNode
 from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
@@ -23,6 +23,7 @@ class _JudgeLoop:
     def __init__(self, verdict: str = "pass") -> None:
         self.verdict = verdict
         self.prompts = []
+        self.max_output_tokens_seen: int | None = None
 
     class _Provider:
         provider_name = "openrouter"
@@ -32,6 +33,7 @@ class _JudgeLoop:
     async def run_turn(self, req, emit, drain, **kwargs):
         del emit, drain
         self.prompts.append(req.text)
+        self.max_output_tokens_seen = kwargs.get("max_output_tokens")
         kwargs["usage_sink"].update({"prompt_tokens": 90, "completion_tokens": 30, "cost_usd": 0.03})
         kwargs["text_sink"]["text"] = (
             f"## Findings\nVerdict: {self.verdict}. The objective is addressed.\n\n"
@@ -65,6 +67,13 @@ class _ExplodingJudgeLoop(_JudgeLoop):
 class _StallingJudgeLoop(_JudgeLoop):
     async def run_turn(self, req, emit, drain, **kwargs):
         del req, emit, drain, kwargs
+        await asyncio.sleep(30)
+
+
+class _StallingJudgeLoopWithPartialUsage(_JudgeLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        del req, emit, drain
+        kwargs["usage_sink"].update({"prompt_tokens": 12, "completion_tokens": 4, "cost_usd": 0.001})
         await asyncio.sleep(30)
 
 
@@ -232,17 +241,79 @@ def test_judge_closes_its_invocation_when_the_turn_fails(tmp_path: Path) -> None
     assert [artifact.kind for artifact in mission.artifacts] == ["positioning_brief"]
 
 
-def test_judge_timeout_closes_the_invocation_and_names_the_limit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("raven.gtm.judge._JUDGE_TIMEOUT_SECONDS", 0)
+def _with_budget(judge: IndependentJudge, mission_id: str, budget: BudgetPolicy) -> None:
+    judge.service.set_mission_plan(
+        mission_id,
+        judge.service.get_mission(mission_id).plan.model_copy(update={"budget": budget}),
+    )
+
+
+def test_judge_timeout_closes_the_invocation_and_names_the_limit(tmp_path: Path) -> None:
     judge, mission_id = _judge(tmp_path, _StallingJudgeLoop())
+    _with_budget(judge, mission_id, BudgetPolicy(max_wall_clock_seconds=0))
     with pytest.raises(RuntimeError, match="exceeded the 0-second execution limit"):
         asyncio.run(judge.evaluate(mission_id))
     mission = judge.service.get_mission(mission_id)
     assert [row.outcome for row in mission.skill_invocations] == ["failed"]
     assert mission.evaluations == []
+
+
+def test_judge_timeout_uses_a_default_when_the_mission_has_no_compiled_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("raven.gtm.judge._JUDGE_TIMEOUT_SECONDS", 0)
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    mission = service.create_mission(
+        title="Promote Raven",
+        objective="Promote Raven.",
+        brand="Raven",
+        leader=HostIdentity(platform="raven", label="Raven"),
+    )
+    registry = SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS)
+    judge = IndependentJudge(service, _StallingJudgeLoop(), resolver=SkillResolver(registry, catalog=SKILL_CATALOG))
+    with pytest.raises(RuntimeError, match="exceeded the 0-second execution limit"):
+        asyncio.run(judge.evaluate(mission.id))
+
+
+def test_judge_timeout_records_the_usage_billed_before_the_stall(tmp_path: Path) -> None:
+    judge, mission_id = _judge(tmp_path, _StallingJudgeLoopWithPartialUsage())
+    _with_budget(judge, mission_id, BudgetPolicy(max_wall_clock_seconds=0))
+    with pytest.raises(RuntimeError, match="exceeded the 0-second execution limit"):
+        asyncio.run(judge.evaluate(mission_id))
+    mission = judge.service.get_mission(mission_id)
+    row = mission.skill_invocations[-1]
+    assert row.outcome == "failed"
+    assert row.token_usage.input_tokens == 12
+    assert row.token_usage.output_tokens == 4
+    assert row.token_usage.cost_usd == pytest.approx(0.001)
+
+
+def test_judge_closes_its_invocation_when_recording_the_evaluation_fails(tmp_path: Path) -> None:
+    judge, mission_id = _judge(tmp_path, _JudgeLoop("pass"))
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("store write failed")
+
+    judge.service.record_evaluation = _boom  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="store write failed"):
+        asyncio.run(judge.evaluate(mission_id))
+
+    mission = judge.service.get_mission(mission_id)
+    row = next(item for item in mission.skill_invocations if item.skill_id.endswith("gtm-deliverable-judge"))
+    assert row.outcome == "failed"
+    assert row.token_usage.input_tokens == 90
+    assert row.token_usage.output_tokens == 30
+    assert row.token_usage.cost_usd == pytest.approx(0.03)
+
+
+def test_judge_bounds_output_tokens_to_the_mission_budget(tmp_path: Path) -> None:
+    loop = _JudgeLoop("pass")
+    judge, mission_id = _judge(tmp_path, loop)
+    _with_budget(judge, mission_id, BudgetPolicy(max_output_tokens=8192))
+    asyncio.run(judge.evaluate(mission_id))
+    assert loop.max_output_tokens_seen == 8192
 
 
 def test_evaluation_artifact_evidence_falls_back_to_the_reviewed_artifacts(tmp_path: Path) -> None:
