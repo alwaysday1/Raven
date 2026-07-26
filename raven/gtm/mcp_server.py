@@ -287,8 +287,9 @@ def create_mcp_server(
     def raven_mission_start(mission_id: str) -> dict[str, Any]:
         """Explain how to start execution, since the stdio MCP process owns no AgentLoop."""
         raise ValueError(
-            "Starting execution requires a Raven runtime with a configured model. "
-            f"Run 'raven gtm run {mission_id}' or start it from Raven Web; then poll raven_mission_status."
+            "Starting execution requires a Raven runtime with a configured model. Compile the plan with "
+            f"raven_mission_compile, then run 'raven gtm run {mission_id}' in the Raven project or start it from "
+            "Raven Web; then poll raven_mission_status."
         )
 
     @server.tool()
@@ -337,8 +338,9 @@ def create_mcp_server(
     def raven_evaluation_run(mission_id: str) -> dict[str, Any]:
         """Explain how to run the independent judge, since it also needs a configured AgentLoop."""
         raise ValueError(
-            "Running the independent judge requires a Raven runtime with a configured model. "
-            f"Run 'raven gtm run {mission_id}' or start it from Raven Web; then poll raven_mission_status."
+            "The independent judge runs at the end of a mission run and needs a Raven runtime with a configured "
+            f"model. Run 'raven gtm run {mission_id}' in the Raven project or start the mission from Raven Web; "
+            "then poll raven_mission_status."
         )
 
     return server

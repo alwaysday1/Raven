@@ -266,7 +266,11 @@ async def gtm_run(
     active_task = _MISSION_TASKS.get(mission_id)
     if active_task is not None and not active_task.done():
         raise ConfigValidationError("Mission is already running", data={"mission_id": mission_id})
-    if mission.status == "completed" or all(worker.status == "completed" for worker in mission.work_items):
+    # A mission with no work items has nothing completed, so the all() must be
+    # guarded or a plan-less mission reads as finished before it ever ran.
+    if mission.status == "completed" or (
+        mission.work_items and all(worker.status == "completed" for worker in mission.work_items)
+    ):
         raise ConfigValidationError("Mission has already completed", data={"mission_id": mission_id})
     if any(worker.status != "queued" for worker in mission.work_items):
         mission = mission_service.prepare_mission_retry(mission_id)

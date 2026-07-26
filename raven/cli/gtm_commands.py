@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -20,6 +22,24 @@ console = Console()
 
 def _service() -> GtmMissionService:
     return GtmMissionService()
+
+
+def _agent_loop() -> Any:
+    """Build the same AgentLoop that Raven Web executes missions with.
+
+    ``raven web`` serves ``gtm.run`` through the RPC bring-up in
+    ``cli/tui_commands.py``, so reusing that builder keeps a single
+    provider-wiring path for mission execution instead of a second one here.
+    """
+    from raven.cli.tui_commands import _build_tui_agent_loop
+
+    return _build_tui_agent_loop()
+
+
+def _resolver() -> Any:
+    from raven.gtm.runner import default_resolver
+
+    return default_resolver()
 
 
 def _print_json(payload: dict | list) -> None:
@@ -84,6 +104,50 @@ def show_mission(mission_id: str, json_output: bool = typer.Option(False, "--jso
         _print_json(mission.model_dump(mode="json"))
         return
     console.print_json(data=mission.model_dump(mode="json"))
+
+
+@gtm_app.command("run")
+def run_mission(mission_id: str, json_output: bool = typer.Option(False, "--json")) -> None:
+    """Execute a compiled mission plan with the locally configured Raven model."""
+    from raven.gtm.runner import RavenMissionRunner
+    from raven.gtm.store import MissionNotFoundError
+    from raven.tui_rpc.errors import RpcError
+
+    service = _service()
+    try:
+        mission = service.get_mission(mission_id)
+    except MissionNotFoundError as exc:
+        console.print(f"[red]Mission was not found[/red] {mission_id}")
+        raise typer.Exit(code=1) from exc
+    if mission.plan is None:
+        console.print(f"[red]Mission {mission.id} has no compiled plan.[/red]")
+        console.print(
+            "Compile one with the raven_mission_compile MCP tool, or create the mission from Raven Web, then run again."
+        )
+        raise typer.Exit(code=1)
+    if mission.status == "completed" or (
+        mission.work_items and all(item.status == "completed" for item in mission.work_items)
+    ):
+        console.print(f"[yellow]Mission has already completed[/yellow] {mission.id}")
+        return
+    if any(item.status != "queued" for item in mission.work_items):
+        service.prepare_mission_retry(mission.id)
+    try:
+        agent_loop = _agent_loop()
+    except RpcError as exc:
+        console.print(f"[red]Raven AgentLoop is unavailable[/red] {exc}")
+        console.print("Configure a provider and model with 'raven onboard' or from Raven Web, then run again.")
+        raise typer.Exit(code=1) from exc
+    asyncio.run(RavenMissionRunner(service, agent_loop, resolver=_resolver()).run(mission.id))
+    mission = service.get_mission(mission.id)
+    if json_output:
+        _print_json(mission.model_dump(mode="json"))
+    else:
+        tokens = mission.usage.input_tokens + mission.usage.output_tokens
+        console.print(f"[green]Mission {mission.status}[/green] {mission.id}")
+        console.print(f"Artifacts {len(mission.artifacts)}, tokens {tokens}, cost ${mission.usage.cost_usd:.2f}")
+    if mission.status == "failed":
+        raise typer.Exit(code=1)
 
 
 @gtm_app.command("demo")

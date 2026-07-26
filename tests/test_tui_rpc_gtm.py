@@ -7,7 +7,7 @@ import pytest
 
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.evidence import GtmEvidenceStore
-from raven.gtm.models import EvidenceRecord, UsageTotals
+from raven.gtm.models import EvidenceRecord, HostIdentity, UsageTotals
 from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
@@ -27,6 +27,7 @@ from raven.tui_rpc.methods.gtm import (
     gtm_list,
     gtm_plan_get,
     gtm_plan_recompile,
+    gtm_run,
     gtm_templates,
 )
 
@@ -373,3 +374,18 @@ async def test_plan_recompile_preserves_a_non_default_budget(service: GtmMission
     assert budget["max_tool_iterations"] == 12
     assert budget["max_output_tokens"] == 3000
     assert recompiled["mission"]["plan"]["plan_version"] == 2
+
+
+async def test_gtm_run_does_not_treat_a_plan_less_mission_as_completed(service: GtmMissionService) -> None:
+    mission = service.create_mission(
+        title="Promote Raven",
+        objective="Refresh positioning.",
+        brand="Raven",
+        leader=HostIdentity(platform="codex", label="Codex"),
+    )
+
+    with pytest.raises(ConfigValidationError) as exc_info:
+        await gtm_run({"mission_id": mission.id}, service=service)
+
+    assert "already completed" not in str(exc_info.value)
+    assert "AgentLoop is unavailable" in str(exc_info.value)

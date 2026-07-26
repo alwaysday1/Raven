@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
+from raven.cli.gtm_commands import gtm_app
 from raven.gtm.mcp_server import create_mcp_server
 from raven.gtm.models import Artifact, BudgetPolicy, HostIdentity, MissionPlan
 from raven.gtm.recipes import SKILL_CATALOG
@@ -239,7 +241,7 @@ async def test_raven_gtm_get_mission_raises_a_clear_error_for_a_missing_mission(
 
 
 @pytest.mark.asyncio
-async def test_raven_mission_start_and_evaluation_run_explain_how_to_run_the_mission(tmp_path: Path) -> None:
+async def test_raven_mission_start_and_evaluation_run_name_a_registered_cli_command(tmp_path: Path) -> None:
     service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
     server = create_mcp_server(service)
     mission = service.create_mission(
@@ -248,9 +250,14 @@ async def test_raven_mission_start_and_evaluation_run_explain_how_to_run_the_mis
         brand="Raven",
         leader=HostIdentity(platform="codex", label="Codex"),
     )
+    registered = {command.name or command.callback.__name__ for command in gtm_app.registered_commands}
 
-    with pytest.raises(ToolError, match=f"raven gtm run {mission.id}"):
-        await server.call_tool("raven_mission_start", {"mission_id": mission.id})
+    for tool in ("raven_mission_start", "raven_evaluation_run"):
+        with pytest.raises(ToolError) as exc_info:
+            await server.call_tool(tool, {"mission_id": mission.id})
 
-    with pytest.raises(ToolError, match=f"raven gtm run {mission.id}"):
-        await server.call_tool("raven_evaluation_run", {"mission_id": mission.id})
+        message = str(exc_info.value)
+        assert f"raven gtm run {mission.id}" in message
+        named = set(re.findall(r"raven gtm ([a-z][a-z-]*)", message))
+        assert named, f"{tool} names no raven gtm command: {message}"
+        assert named <= registered, f"{tool} points at a CLI command that does not exist: {named - registered}"

@@ -32,6 +32,19 @@ Open `http://127.0.0.1:30142/gtm`, then:
 Raven uses the model configured in Raven Web. If AgentLoop is unavailable, configure a
 provider and model from the main Raven Web Models panel, then start the Mission again.
 
+## Run from a shell
+
+A Mission that already has a compiled plan can be executed without Raven Web:
+
+```bash
+uv run raven gtm run <mission-id>
+```
+
+The command builds the same AgentLoop Raven Web uses, executes every Plan Node, runs the
+independent judge, and prints the final status with the Artifact count, tokens, and cost. A
+Mission with no compiled plan is reported rather than executed; compile one from Raven Web or
+with the `raven_mission_compile` MCP tool first.
+
 ## Continue from Codex or Claude Code
 
 Generate the local MCP configuration:
