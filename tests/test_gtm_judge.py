@@ -68,6 +68,32 @@ class _StallingJudgeLoop(_JudgeLoop):
         await asyncio.sleep(30)
 
 
+class _MalformedFailJudgeLoop(_JudgeLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        del emit, drain
+        self.prompts.append(req.text)
+        kwargs["usage_sink"].update({"prompt_tokens": 90, "completion_tokens": 30, "cost_usd": 0.03})
+        kwargs["text_sink"]["text"] = (
+            "## Findings\nVerdict: fail. The claim contradicts the cited evidence.\n\n"
+            "## Evidence and assumptions\nSource: https://example.test/a\n\n"
+            "## Recommended actions\nShip the plan.\n\n"
+            "## Risks and uncertainty\nAssumption: budget holds."
+        )  # missing the "## Next steps" heading, so the contract is invalid
+
+
+class _MalformedPassJudgeLoop(_JudgeLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        del emit, drain
+        self.prompts.append(req.text)
+        kwargs["usage_sink"].update({"prompt_tokens": 90, "completion_tokens": 30, "cost_usd": 0.03})
+        kwargs["text_sink"]["text"] = (
+            "## Findings\nVerdict: pass. Objective met.\n\n"
+            "## Evidence and assumptions\nSource: https://example.test/a\n\n"
+            "## Recommended actions\nShip the plan.\n\n"
+            "## Risks and uncertainty\nAssumption: budget holds."
+        )  # missing the "## Next steps" heading, so the contract is invalid
+
+
 def _mission(tmp_path: Path, *, with_evidence: bool = True) -> tuple[GtmMissionService, str]:
     service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
     mission = service.create_mission(
@@ -293,3 +319,38 @@ def test_capsule_builder_includes_elapsed_time() -> None:
         elapsed_seconds=125.4,
     )
     assert "125.4" in capsule
+
+
+def test_judge_keeps_a_stated_fail_verdict_despite_a_malformed_artifact(tmp_path: Path) -> None:
+    judge, mission_id = _judge(tmp_path, _MalformedFailJudgeLoop())
+    result = asyncio.run(judge.evaluate(mission_id))
+    assert result.verdict == "fail"
+
+
+def test_judge_caps_a_stated_pass_verdict_to_improve_on_a_malformed_artifact(tmp_path: Path) -> None:
+    judge, mission_id = _judge(tmp_path, _MalformedPassJudgeLoop())
+    result = asyncio.run(judge.evaluate(mission_id))
+    assert result.verdict == "improve"
+
+
+def test_final_verdict_missing_or_empty_forces_fail_regardless_of_stated() -> None:
+    assert IndependentJudge._final_verdict("pass", missing=["campaign_plan"], content="x", contract_ok=True) == "fail"
+    assert IndependentJudge._final_verdict("pass", missing=[], content="", contract_ok=True) == "fail"
+
+
+def test_final_verdict_stated_fail_stays_fail_even_if_contract_invalid() -> None:
+    assert IndependentJudge._final_verdict("fail", missing=[], content="x", contract_ok=False) == "fail"
+
+
+def test_final_verdict_unparseable_caps_to_improve() -> None:
+    assert IndependentJudge._final_verdict(None, missing=[], content="x", contract_ok=True) == "improve"
+    assert IndependentJudge._final_verdict(None, missing=[], content="x", contract_ok=False) == "improve"
+
+
+def test_final_verdict_stated_pass_caps_to_improve_when_contract_invalid() -> None:
+    assert IndependentJudge._final_verdict("pass", missing=[], content="x", contract_ok=False) == "improve"
+
+
+def test_final_verdict_stated_verdict_stands_when_contract_ok() -> None:
+    assert IndependentJudge._final_verdict("pass", missing=[], content="x", contract_ok=True) == "pass"
+    assert IndependentJudge._final_verdict("improve", missing=[], content="x", contract_ok=True) == "improve"

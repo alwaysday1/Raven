@@ -257,7 +257,14 @@ class IndependentJudge:
         # talked into a pass on incomplete work.
         if missing or not content:
             return "fail"
-        if stated is None or not contract_ok:
+        # The contract cap only ever tightens a verdict, never loosens one: a
+        # stated fail must survive formatting noise in the judge's own artifact,
+        # so it is checked before the contract-validity cap below.
+        if stated == "fail":
+            return "fail"
+        if stated is None:
+            return "improve"
+        if not contract_ok:
             return "improve"
         return stated
 
