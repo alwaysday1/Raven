@@ -25,6 +25,17 @@ from raven.gtm.skills import SkillResolver
 from raven.gtm.store import MissionHasRunningWorkItemsError, MissionNotFoundError
 
 
+def _mission_not_found_error(mission_id: str) -> ValueError:
+    return ValueError(f"mission was not found: {mission_id}")
+
+
+def _get_mission(service: GtmMissionService, mission_id: str) -> GtmMission:
+    try:
+        return service.get_mission(mission_id)
+    except MissionNotFoundError as exc:
+        raise _mission_not_found_error(mission_id) from exc
+
+
 def create_mcp_server(
     service: GtmMissionService | None = None,
     *,
@@ -227,7 +238,7 @@ def create_mcp_server(
     @server.tool()
     def raven_gtm_get_mission(mission_id: str) -> dict[str, Any]:
         """Read work items, artifacts, usage, evaluation, capabilities, and handoff history."""
-        return mission_service.get_mission(mission_id).model_dump(mode="json")
+        return _get_mission(mission_service, mission_id).model_dump(mode="json")
 
     @server.tool()
     def raven_gtm_create_sample_mission() -> dict[str, Any]:
@@ -265,7 +276,7 @@ def create_mcp_server(
         try:
             mission = mission_service.recompile_plan(mission_id, compile_plan)
         except MissionNotFoundError as exc:
-            raise ValueError(f"mission was not found: {mission_id}") from exc
+            raise _mission_not_found_error(mission_id) from exc
         except MissionHasRunningWorkItemsError as exc:
             raise ValueError(f"mission cannot be recompiled while a work item is running: {mission_id}") from exc
         except PlanCompilationError as exc:
@@ -283,7 +294,7 @@ def create_mcp_server(
     @server.tool()
     def raven_mission_status(mission_id: str) -> dict[str, Any]:
         """Report plan version, work item state, and usage without the full mission payload."""
-        mission = mission_service.get_mission(mission_id)
+        mission = _get_mission(mission_service, mission_id)
         return {
             "id": mission.id,
             "status": mission.status,
@@ -310,13 +321,13 @@ def create_mcp_server(
                 "producer_invocation_id": artifact.producer_invocation_id,
                 "evidence": artifact.evidence,
             }
-            for artifact in mission_service.get_mission(mission_id).artifacts
+            for artifact in _get_mission(mission_service, mission_id).artifacts
         ]
 
     @server.tool()
     def raven_artifact_get(mission_id: str, artifact_id: str) -> dict[str, Any]:
         """Fetch one artifact's full content by id."""
-        mission = mission_service.get_mission(mission_id)
+        mission = _get_mission(mission_service, mission_id)
         artifact = next((item for item in mission.artifacts if item.id == artifact_id), None)
         if artifact is None:
             raise ValueError(f"artifact was not found: {artifact_id}")

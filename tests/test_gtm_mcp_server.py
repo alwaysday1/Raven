@@ -174,6 +174,71 @@ async def test_raven_mission_compile_preserves_a_non_default_budget(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+async def test_raven_mission_compile_raises_a_clear_error_for_a_missing_mission(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service, resolver=_resolver(tmp_path))
+
+    with pytest.raises(ToolError) as exc_info:
+        await server.call_tool("raven_mission_compile", {"mission_id": "missing"})
+
+    message = str(exc_info.value)
+    assert "missing" in message
+    assert "not found" in message
+
+
+@pytest.mark.asyncio
+async def test_raven_mission_status_raises_a_clear_error_for_a_missing_mission(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service)
+
+    with pytest.raises(ToolError) as exc_info:
+        await server.call_tool("raven_mission_status", {"mission_id": "missing"})
+
+    message = str(exc_info.value)
+    assert "missing" in message
+    assert "not found" in message
+
+
+@pytest.mark.asyncio
+async def test_raven_artifact_list_raises_a_clear_error_for_a_missing_mission(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service)
+
+    with pytest.raises(ToolError) as exc_info:
+        await server.call_tool("raven_artifact_list", {"mission_id": "missing"})
+
+    message = str(exc_info.value)
+    assert "missing" in message
+    assert "not found" in message
+
+
+@pytest.mark.asyncio
+async def test_raven_artifact_get_raises_a_clear_error_for_a_missing_mission(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service)
+
+    with pytest.raises(ToolError) as exc_info:
+        await server.call_tool("raven_artifact_get", {"mission_id": "missing", "artifact_id": "whatever"})
+
+    message = str(exc_info.value)
+    assert "missing" in message
+    assert "not found" in message
+
+
+@pytest.mark.asyncio
+async def test_raven_gtm_get_mission_raises_a_clear_error_for_a_missing_mission(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service)
+
+    with pytest.raises(ToolError) as exc_info:
+        await server.call_tool("raven_gtm_get_mission", {"mission_id": "missing"})
+
+    message = str(exc_info.value)
+    assert "missing" in message
+    assert "not found" in message
+
+
+@pytest.mark.asyncio
 async def test_raven_mission_start_and_evaluation_run_explain_how_to_run_the_mission(tmp_path: Path) -> None:
     service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
     server = create_mcp_server(service)
