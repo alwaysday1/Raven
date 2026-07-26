@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.demo import GtmDemoRunner
 from raven.gtm.evidence import EvidenceNotFoundError, EvidenceValidationError, GtmEvidenceStore
-from raven.gtm.models import BudgetPolicy, GtmMission, HostIdentity
+from raven.gtm.models import BudgetPolicy, GtmMission, HostIdentity, MissionPlan
 from raven.gtm.planner import MissionPlanner, PlanCompilationError, plan_to_work_items
 from raven.gtm.runner import AgentLoopFactory, RavenMissionRunner, default_resolver
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
-from raven.gtm.store import MissionNotFoundError
+from raven.gtm.store import MissionHasRunningWorkItemsError, MissionNotFoundError
 from raven.gtm.templates import get_template, list_templates
 from raven.tui_rpc.errors import ConfigValidationError
 
@@ -89,25 +89,29 @@ async def gtm_plan_recompile(
 ) -> dict:
     mission_service = service or _service()
     mission_id = _mission_id(params)
-    mission = _get_mission(mission_service, mission_id)
-    if any(item.status == "running" for item in mission.work_items):
+    requested_objective = params.get("objective")
+    requested_skills = params.get("skills") or None
+
+    def compile_plan(mission: GtmMission, plan_version: int, budget: BudgetPolicy) -> MissionPlan:
+        return MissionPlanner(resolver or default_resolver()).compile(
+            mission_id=mission_id,
+            objective=str(requested_objective or mission.objective),
+            plan_version=plan_version,
+            budget=budget,
+            requested_skills=requested_skills,
+        )
+
+    try:
+        mission = mission_service.recompile_plan(mission_id, compile_plan)
+    except MissionNotFoundError as exc:
+        raise ConfigValidationError("GTM mission was not found", data={"mission_id": mission_id}) from exc
+    except MissionHasRunningWorkItemsError as exc:
         raise ConfigValidationError(
             "Mission cannot be recompiled while a work item is running",
             data={"mission_id": mission_id},
-        )
-    objective = str(params.get("objective") or mission.objective)
-    previous_version = mission.plan.plan_version if mission.plan is not None else 0
-    try:
-        plan = MissionPlanner(resolver or default_resolver()).compile(
-            mission_id=mission_id,
-            objective=objective,
-            plan_version=previous_version + 1,
-            requested_skills=params.get("skills") or None,
-        )
+        ) from exc
     except PlanCompilationError as exc:
         raise ConfigValidationError(str(exc)) from exc
-    mission = mission_service.set_mission_plan(mission_id, plan)
-    mission = mission_service.replace_work_items(mission_id, plan_to_work_items(plan))
     return {"mission": mission.model_dump(mode="json")}
 
 

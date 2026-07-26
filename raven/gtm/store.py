@@ -16,6 +16,10 @@ class MissionNotFoundError(KeyError):
     pass
 
 
+class MissionHasRunningWorkItemsError(RuntimeError):
+    pass
+
+
 class GtmMissionStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or self._default_path()
@@ -89,4 +93,4 @@ class GtmMissionStore:
             return result
 
 
-__all__ = ["GtmMissionStore", "MissionNotFoundError"]
+__all__ = ["GtmMissionStore", "MissionHasRunningWorkItemsError", "MissionNotFoundError"]

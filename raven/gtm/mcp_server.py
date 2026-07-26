@@ -9,16 +9,20 @@ from mcp.server.fastmcp import FastMCP
 from raven.gtm.demo import GtmDemoRunner
 from raven.gtm.models import (
     Artifact,
+    BudgetPolicy,
     EvaluationResult,
     EvolutionProposal,
+    GtmMission,
     HostIdentity,
+    MissionPlan,
     UsageTotals,
     WorkItem,
 )
-from raven.gtm.planner import MissionPlanner, plan_to_work_items
+from raven.gtm.planner import MissionPlanner, PlanCompilationError
 from raven.gtm.runner import default_resolver
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
+from raven.gtm.store import MissionHasRunningWorkItemsError, MissionNotFoundError
 
 
 def create_mcp_server(
@@ -249,14 +253,24 @@ def create_mcp_server(
     @server.tool()
     def raven_mission_compile(mission_id: str, objective: str = "") -> dict[str, Any]:
         """Compile or recompile the mission plan and replace its work items."""
-        mission = mission_service.get_mission(mission_id)
-        plan = MissionPlanner(resolver or default_resolver()).compile(
-            mission_id=mission_id,
-            objective=objective or mission.objective,
-            plan_version=(mission.plan.plan_version if mission.plan else 0) + 1,
-        )
-        mission_service.set_mission_plan(mission_id, plan)
-        return mission_service.replace_work_items(mission_id, plan_to_work_items(plan)).model_dump(mode="json")
+
+        def compile_plan(mission: GtmMission, plan_version: int, budget: BudgetPolicy) -> MissionPlan:
+            return MissionPlanner(resolver or default_resolver()).compile(
+                mission_id=mission_id,
+                objective=objective or mission.objective,
+                plan_version=plan_version,
+                budget=budget,
+            )
+
+        try:
+            mission = mission_service.recompile_plan(mission_id, compile_plan)
+        except MissionNotFoundError as exc:
+            raise ValueError(f"mission was not found: {mission_id}") from exc
+        except MissionHasRunningWorkItemsError as exc:
+            raise ValueError(f"mission cannot be recompiled while a work item is running: {mission_id}") from exc
+        except PlanCompilationError as exc:
+            raise ValueError(str(exc)) from exc
+        return mission.model_dump(mode="json")
 
     @server.tool()
     def raven_mission_start(mission_id: str) -> dict[str, Any]:

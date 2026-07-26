@@ -345,3 +345,31 @@ async def test_plan_recompile_refuses_while_a_work_item_is_running(
 async def test_plan_recompile_raises_for_a_missing_mission(service: GtmMissionService, tmp_path: Path) -> None:
     with pytest.raises(ConfigValidationError):
         await gtm_plan_recompile({"mission_id": "missing"}, service=service, resolver=_resolver(tmp_path))
+
+
+async def test_plan_recompile_preserves_a_non_default_budget(service: GtmMissionService, tmp_path: Path) -> None:
+    created = await gtm_create(
+        {
+            "title": "Promote Raven",
+            "objective": "Refresh positioning.",
+            "template_id": "gtm",
+            "worker_timeout_seconds": 600,
+            "max_tool_iterations": 12,
+            "worker_max_output_tokens": 3000,
+        },
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+    mission_id = created["mission"]["id"]
+
+    recompiled = await gtm_plan_recompile(
+        {"mission_id": mission_id},
+        service=service,
+        resolver=_resolver(tmp_path),
+    )
+
+    budget = recompiled["mission"]["plan"]["budget"]
+    assert budget["max_wall_clock_seconds"] == 600
+    assert budget["max_tool_iterations"] == 12
+    assert budget["max_output_tokens"] == 3000
+    assert recompiled["mission"]["plan"]["plan_version"] == 2

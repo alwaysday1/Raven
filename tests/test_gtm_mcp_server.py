@@ -6,7 +6,7 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
 from raven.gtm.mcp_server import create_mcp_server
-from raven.gtm.models import Artifact, HostIdentity
+from raven.gtm.models import Artifact, BudgetPolicy, HostIdentity, MissionPlan
 from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
@@ -126,6 +126,51 @@ async def test_raven_artifact_list_and_get_return_the_real_artifact_id(tmp_path:
 
     with pytest.raises(ToolError):
         await server.call_tool("raven_artifact_get", {"mission_id": mission.id, "artifact_id": "missing"})
+
+
+@pytest.mark.asyncio
+async def test_raven_mission_compile_refuses_while_a_work_item_is_running(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service, resolver=_resolver(tmp_path))
+    _, created = await server.call_tool("raven_mission_create", {"objective": "Refresh positioning."})
+    mission_id = created["id"]
+    _, compiled = await server.call_tool("raven_mission_compile", {"mission_id": mission_id})
+    item_id = compiled["work_items"][0]["id"]
+    service.update_work_item(mission_id, item_id, status="running")
+
+    with pytest.raises(ToolError, match="running"):
+        await server.call_tool("raven_mission_compile", {"mission_id": mission_id})
+
+
+@pytest.mark.asyncio
+async def test_raven_mission_compile_preserves_a_non_default_budget(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    server = create_mcp_server(service, resolver=_resolver(tmp_path))
+    mission = service.create_mission(
+        title="Promote Raven",
+        objective="Refresh positioning.",
+        brand="Raven",
+        leader=HostIdentity(platform="codex", label="Codex"),
+    )
+    budget = BudgetPolicy(max_cost_usd=42.0, max_output_tokens=3000, max_tool_iterations=12, max_wall_clock_seconds=600)
+    service.set_mission_plan(
+        mission.id,
+        MissionPlan(
+            mission_id=mission.id,
+            plan_version=1,
+            recipe_id="gtm.launch.v1",
+            objective_summary=mission.objective,
+            budget=budget,
+        ),
+    )
+
+    _, compiled = await server.call_tool("raven_mission_compile", {"mission_id": mission.id})
+
+    assert compiled["plan"]["plan_version"] == 2
+    assert compiled["plan"]["budget"]["max_cost_usd"] == 42.0
+    assert compiled["plan"]["budget"]["max_output_tokens"] == 3000
+    assert compiled["plan"]["budget"]["max_tool_iterations"] == 12
+    assert compiled["plan"]["budget"]["max_wall_clock_seconds"] == 600
 
 
 @pytest.mark.asyncio

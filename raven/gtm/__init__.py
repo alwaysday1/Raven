@@ -12,7 +12,7 @@ from raven.gtm.models import (
 )
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillDescriptor, SkillResolutionError, SkillResolver
-from raven.gtm.store import GtmMissionStore, MissionNotFoundError
+from raven.gtm.store import GtmMissionStore, MissionHasRunningWorkItemsError, MissionNotFoundError
 
 __all__ = [
     "Artifact",
@@ -24,6 +24,7 @@ __all__ = [
     "GtmMissionStore",
     "HostIdentity",
     "MissionActivityEntry",
+    "MissionHasRunningWorkItemsError",
     "MissionNotFoundError",
     "SkillDescriptor",
     "SkillResolutionError",

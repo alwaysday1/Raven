@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Callable
+
 from raven.gtm.models import (
     Artifact,
+    BudgetPolicy,
     EvaluationResult,
     EvidenceRecord,
     EvolutionProposal,
@@ -18,7 +21,8 @@ from raven.gtm.models import (
     is_fetch_retrieval,
     utc_now,
 )
-from raven.gtm.store import GtmMissionStore, MissionNotFoundError
+from raven.gtm.planner import plan_to_work_items
+from raven.gtm.store import GtmMissionStore, MissionHasRunningWorkItemsError, MissionNotFoundError
 
 
 def _supersedes(existing: EvidenceRecord, candidate: EvidenceRecord) -> bool:
@@ -112,6 +116,22 @@ class GtmMissionService:
             return mission
 
         return self.store.mutate(mission_id, apply)
+
+    def recompile_plan(
+        self,
+        mission_id: str,
+        plan_factory: Callable[[GtmMission, int, BudgetPolicy], MissionPlan],
+        *,
+        budget_override: BudgetPolicy | None = None,
+    ) -> GtmMission:
+        mission = self.get_mission(mission_id)
+        if any(item.status == "running" for item in mission.work_items):
+            raise MissionHasRunningWorkItemsError(mission_id)
+        previous_version = mission.plan.plan_version if mission.plan is not None else 0
+        budget = budget_override or (mission.plan.budget if mission.plan is not None else BudgetPolicy())
+        plan = plan_factory(mission, previous_version + 1, budget)
+        self.set_mission_plan(mission_id, plan)
+        return self.replace_work_items(mission_id, plan_to_work_items(plan))
 
     def add_work_item(self, mission_id: str, item: WorkItem) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
