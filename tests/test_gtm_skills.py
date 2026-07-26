@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -83,3 +84,27 @@ def test_content_digest_is_stable_and_prefixed() -> None:
     assert content_digest("abc") == content_digest("abc")
     assert content_digest("abc").startswith("sha256:")
     assert len(content_digest("abc")) == len("sha256:") + 32
+
+
+def test_resolve_finds_skill_installed_after_first_resolve(tmp_path: Path) -> None:
+    _write_skill(tmp_path, "gtm-first-skill", "First skill body.")
+    resolver = _resolver(tmp_path)
+    resolver.resolve("gtm-first-skill")
+
+    _write_skill(tmp_path, "gtm-second-skill", "Second skill body.")
+    descriptor = resolver.resolve("gtm-second-skill")
+
+    assert descriptor.name == "gtm-second-skill"
+    assert "Second skill body." in descriptor.body
+
+
+def test_resolve_body_and_digest_describe_same_bytes(tmp_path: Path) -> None:
+    skill_dir = _write_skill(tmp_path, "gtm-body-digest", "Body text for digest check.")
+    descriptor = _resolver(tmp_path).resolve("gtm-body-digest")
+
+    raw_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    assert descriptor.content_digest == content_digest(raw_text)
+
+    m = re.match(r"^---\n.*?\n---\n?", raw_text, re.DOTALL)
+    assert m is not None
+    assert descriptor.body == raw_text[m.end() :]

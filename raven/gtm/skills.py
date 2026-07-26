@@ -8,6 +8,7 @@ from typing import Literal
 
 from raven.gtm.models import StrictModel
 from raven.memory_engine.skill_local.registry import SkillRegistry
+from raven.memory_engine.skill_local.registry import _strip_frontmatter
 
 RiskLevel = Literal["read", "write", "publish", "spend"]
 TrustState = Literal["trusted", "reviewed", "unreviewed", "blocked"]
@@ -60,25 +61,31 @@ class SkillResolver:
         self.catalog = catalog or {}
 
     def resolve(self, name: str) -> SkillDescriptor:
-        self.registry.invalidate_cache()
         meta = self.registry.get(name)
+        if meta is None:
+            self.registry.invalidate_cache()
+            meta = self.registry.get(name)
         if meta is None:
             raise SkillResolutionError(f"skill is not installed: {name}")
         source = _source_name(meta.source)
         qualified_id = f"{source}/{meta.name}"
         entry = self.catalog.get(qualified_id, SkillCatalogEntry())
         raw_version = meta.raw_frontmatter.get("version")
+        raw_text = self._file_text(meta.path)
         return SkillDescriptor(
             qualified_id=qualified_id,
             name=meta.name,
             version=str(raw_version) if raw_version is not None else None,
             source=source,
-            content_digest=content_digest(self._file_text(meta.path)),
+            content_digest=content_digest(raw_text),
             capabilities=list(entry.capabilities),
             required_tools=list(entry.required_tools),
             risk_level=entry.risk_level,
             trust_state=entry.trust_state,
-            body=meta.content,
+            # Use the registry's own frontmatter stripper (private, but reused
+            # deliberately) so the body injected into a mission prompt is
+            # byte-identical to the body the skill router injects elsewhere.
+            body=_strip_frontmatter(raw_text),
         )
 
     @staticmethod
