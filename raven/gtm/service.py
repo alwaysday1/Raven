@@ -5,6 +5,7 @@ from __future__ import annotations
 from raven.gtm.models import (
     Artifact,
     EvaluationResult,
+    EvidenceRecord,
     EvolutionProposal,
     GtmMission,
     HostHandoff,
@@ -17,7 +18,6 @@ from raven.gtm.models import (
     utc_now,
 )
 from raven.gtm.store import GtmMissionStore, MissionNotFoundError
-
 
 _EVOLUTION_TRANSITIONS = {
     "proposed": {"validated", "rejected"},
@@ -203,6 +203,30 @@ class GtmMissionService:
                     actor=artifact.producer_worker_id or mission.leader.platform,
                     message=f"Created {artifact.title}.",
                     data={"artifact_id": artifact.id, "kind": artifact.kind},
+                )
+            )
+            return mission
+
+        return self.store.mutate(mission_id, apply)
+
+    def record_evidence(self, mission_id: str, record: EvidenceRecord) -> GtmMission:
+        def apply(mission: GtmMission) -> GtmMission:
+            existing = next(
+                (item for item in mission.evidence_records if item.source_url == record.source_url),
+                None,
+            )
+            if existing is not None:
+                if record.retrieved_with != existing.retrieved_with or len(record.excerpt) > len(existing.excerpt):
+                    existing.excerpt = record.excerpt
+                    existing.content_digest = record.content_digest
+                return mission
+            mission.evidence_records.append(record)
+            mission.events.append(
+                MissionEvent(
+                    type="evidence.recorded",
+                    actor=record.retrieved_with,
+                    message=f"Recorded evidence from {record.source_url}.",
+                    data={"evidence_id": record.id, "source_url": record.source_url},
                 )
             )
             return mission

@@ -175,6 +175,18 @@ class MissionPlan(StrictModel):
     created_at: str = Field(default_factory=utc_now)
 
 
+class EvidenceRecord(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("evidence"))
+    source_url: str
+    title: str = ""
+    excerpt: str = ""
+    retrieved_with: str
+    retrieved_at: str = Field(default_factory=utc_now)
+    content_digest: str
+    repeatable: bool = True
+    sensitive: bool = False
+
+
 class GtmMission(StrictModel):
     @model_validator(mode="before")
     @classmethod
@@ -199,6 +211,7 @@ class GtmMission(StrictModel):
     capabilities: dict[str, str] = Field(default_factory=dict)
     handoffs: list[HostHandoff] = Field(default_factory=list)
     skill_invocations: list[SkillInvocation] = Field(default_factory=list)
+    evidence_records: list[EvidenceRecord] = Field(default_factory=list)
     events: list[MissionEvent] = Field(default_factory=list)
     usage: UsageTotals = Field(default_factory=UsageTotals)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -210,6 +223,7 @@ __all__ = [
     "Artifact",
     "BudgetPolicy",
     "EvaluationResult",
+    "EvidenceRecord",
     "EvolutionProposal",
     "GtmMission",
     "HostHandoff",
