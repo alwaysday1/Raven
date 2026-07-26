@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
+from raven.config.paths import get_workspace_path
 from raven.gtm.models import StrictModel
 from raven.gtm.skill_install import PinnedSkill
-from raven.gtm.skills import SkillCatalogEntry
+from raven.gtm.skills import SkillCatalogEntry, SkillResolver
+from raven.memory_engine.skill_local.registry import SkillRegistry
 
 ModelTier = Literal["fast", "balanced", "premium", "judge", "local"]
 ExecutionMode = Literal["agent_loop", "subagent", "external_host", "deterministic_tool"]
@@ -154,6 +157,12 @@ def get_recipe(recipe_id: str) -> Recipe:
         raise ValueError(f"unknown mission recipe: {recipe_id}") from exc
 
 
+# Lives beside the catalog it binds rather than in runner.py, so the judge can
+# reach it without importing the runner that imports the judge.
+def default_resolver() -> SkillResolver:
+    return SkillResolver(SkillRegistry(workspace=Path(get_workspace_path())), catalog=SKILL_CATALOG)
+
+
 __all__ = [
     "PINNED_SKILLS",
     "RECIPES",
@@ -162,5 +171,6 @@ __all__ = [
     "ModelTier",
     "NodeSpec",
     "Recipe",
+    "default_resolver",
     "get_recipe",
 ]

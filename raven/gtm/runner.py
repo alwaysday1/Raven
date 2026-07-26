@@ -5,10 +5,8 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Any
 
-from raven.config.paths import get_workspace_path
 from raven.gtm.contracts import (
     ArtifactContract,
     ContractReport,
@@ -27,7 +25,7 @@ from raven.gtm.models import (
     UsageTotals,
     WorkItem,
 )
-from raven.gtm.recipes import SKILL_CATALOG, get_recipe
+from raven.gtm.recipes import default_resolver, get_recipe
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import (
     SkillDescriptor,
@@ -35,7 +33,6 @@ from raven.gtm.skills import (
     SkillResolutionError,
     SkillResolver,
 )
-from raven.memory_engine.skill_local.registry import SkillRegistry
 from raven.spine.events import ToolEvent, ToolPhase
 from raven.spine.message import ChatType, Source
 from raven.spine.turn import Origin, TurnRequest
@@ -45,10 +42,6 @@ _EVALUATION_NODE_ID = "evaluation"
 _TIER_TOOL_BUDGET = {"fast": 5, "balanced": 4, "premium": 3, "judge": 3}
 _REPAIR_MAX_OUTPUT_TOKENS = 3072
 _REPAIR_MAX_ITERATIONS = 2
-
-
-def default_resolver() -> SkillResolver:
-    return SkillResolver(SkillRegistry(workspace=Path(get_workspace_path())), catalog=SKILL_CATALOG)
 
 
 def build_node_capsule(

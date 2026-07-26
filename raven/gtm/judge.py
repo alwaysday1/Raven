@@ -25,6 +25,7 @@ from raven.gtm.models import (
     SkillInvocation,
     UsageTotals,
 )
+from raven.gtm.recipes import default_resolver
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
 from raven.spine.message import ChatType, Source
@@ -123,11 +124,7 @@ class IndependentJudge:
         self.service = service
         self.agent_loop = agent_loop
         self.skill_name = skill_name
-        if resolver is None:
-            from raven.gtm.runner import default_resolver
-
-            resolver = default_resolver()
-        self.resolver = resolver
+        self.resolver = resolver or default_resolver()
 
     async def evaluate(self, mission_id: str) -> EvaluationResult:
         mission = self.service.get_mission(mission_id)

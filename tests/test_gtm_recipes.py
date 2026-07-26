@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -104,3 +105,27 @@ def test_trigger_terms_match_the_planner_assumption() -> None:
                     "free of ASCII word characters, so MissionPlanner._is_selected would fall back to "
                     "substring matching and could fire inside an unrelated word"
                 )
+
+
+def _imported_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+    return modules
+
+
+def test_the_judge_imports_the_resolver_factory_without_the_runner() -> None:
+    judge_imports = _imported_modules(Path("raven/gtm/judge.py"))
+    assert "raven.gtm.runner" not in judge_imports
+    assert "raven.gtm.recipes" in judge_imports
+
+
+def test_the_runner_re_exports_the_one_shared_resolver_factory() -> None:
+    from raven.gtm.recipes import default_resolver
+    from raven.gtm.runner import default_resolver as re_exported
+
+    assert re_exported is default_resolver
