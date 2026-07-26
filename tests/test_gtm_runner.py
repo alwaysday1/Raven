@@ -9,7 +9,7 @@ import pytest
 from raven.gtm.contracts import contract_for_artifact_kind, get_contract, validate_artifact
 from raven.gtm.models import BudgetPolicy, HostIdentity
 from raven.gtm.planner import MissionPlanner, plan_to_work_items
-from raven.gtm.recipes import SKILL_CATALOG
+from raven.gtm.recipes import SKILL_CATALOG, get_recipe
 from raven.gtm.runner import RavenMissionRunner
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillResolver
@@ -339,6 +339,26 @@ async def test_invocation_tool_names_stay_empty_when_no_tool_runs(tmp_path: Path
     assert signals.tool_names == []
     assert signals.declared_tool_names == ["market_signal_search", "web_fetch"]
     assert all(row.tool_names == [] for row in mission.skill_invocations)
+
+
+async def test_evolution_proposal_names_the_capability_not_the_recipe_id(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.plan is not None
+    proposal = mission.evolutions[-1]
+    assert mission.plan.recipe_id == "gtm.launch.v1"
+    assert proposal.capability == get_recipe(mission.plan.recipe_id).capability == "gtm.launch"
+
+    service.set_evolution_status(mission_id, proposal.id, status="validated")
+    service.set_evolution_status(mission_id, proposal.id, status="canary")
+    promoted = service.set_evolution_status(mission_id, proposal.id, status="promoted")
+    # Keyed on the capability, a later recipe version continues this history
+    # instead of restarting promotion at v1 under its own id.
+    assert promoted.capabilities == {"gtm.launch": "v2"}
 
 
 async def test_runner_does_not_propose_evolution_after_failed_review(tmp_path: Path) -> None:

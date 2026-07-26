@@ -27,7 +27,7 @@ from raven.gtm.models import (
     UsageTotals,
     WorkItem,
 )
-from raven.gtm.recipes import SKILL_CATALOG
+from raven.gtm.recipes import SKILL_CATALOG, get_recipe
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import (
     SkillDescriptor,
@@ -154,7 +154,7 @@ class RavenMissionRunner:
             ).evaluate(mission_id)
             self._close_evaluation_item(mission_id, evaluation)
             if evaluation.verdict == "pass":
-                self._propose_evolution(mission_id, mission.plan.recipe_id, evaluation)
+                self._propose_evolution(mission_id, self._capability(mission.plan.recipe_id), evaluation)
             self.service.set_mission_status(
                 mission_id,
                 "completed",
@@ -420,6 +420,15 @@ class RavenMissionRunner:
                 evidence=[evaluation.id, *[artifact.id for artifact in mission.artifacts]],
             ),
         )
+
+    @staticmethod
+    def _capability(recipe_id: str) -> str:
+        # A capability outlives the recipe version that implements it, so the
+        # evolution ledger keys promotion history on it, not on the versioned id.
+        try:
+            return get_recipe(recipe_id).capability
+        except ValueError:
+            return recipe_id
 
     def _provider_name(self) -> str:
         return getattr(
