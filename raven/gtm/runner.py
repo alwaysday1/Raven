@@ -225,7 +225,12 @@ class RavenMissionRunner:
     ) -> tuple[str, UsageTotals]:
         mission = self.service.get_mission(mission_id)
         budget = mission.plan.budget if mission.plan is not None else None
-        max_output_tokens = budget.max_output_tokens if budget is not None else 2048
+        base_output_tokens = budget.max_output_tokens if budget is not None else 2048
+        max_output_tokens = (
+            max(base_output_tokens, contract.max_output_tokens)
+            if contract.max_output_tokens is not None
+            else base_output_tokens
+        )
         max_iterations = self._iteration_budget(node, budget)
         usage_sink: dict[str, Any] = {}
         text_sink: dict[str, str] = {}

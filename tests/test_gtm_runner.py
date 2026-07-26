@@ -183,7 +183,7 @@ async def test_standalone_runner_delivers_artifacts_and_proposes_candidate(tmp_p
     assert all("https://example.test/evidence" in artifact.evidence for artifact in mission.artifacts)
     assert agent_loop.iteration_budgets == [5, 1, 1, 1, 1, 1]
     assert agent_loop.tool_modes == [True, False, False, False, False, False]
-    assert agent_loop.output_budgets == [2048, 2048, 2048, 2048, 2048, 2048]
+    assert agent_loop.output_budgets == [2048, 2048, 3072, 2048, 4096, 3072]
     assert agent_loop.stream_modes == [True, True, True, True, True, True]
     assert agent_loop.reasoning_efforts == [None, "none", "none", "none", "none", "none"]
     assert all(":invocation:" in conversation for conversation in agent_loop.conversations)
@@ -199,6 +199,28 @@ async def test_tools_are_enabled_only_for_read_policy_nodes(tmp_path: Path) -> N
     assert plan is not None
     assert agent_loop.tool_modes == [node.tool_policy == "read" for node in plan.nodes]
     assert [node.model_profile for node in plan.nodes][0] == "fast"
+
+
+async def test_output_token_floor_boosts_campaign_and_judge_nodes(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    plan = service.get_mission(mission_id).plan
+    assert plan is not None
+    kinds = [node.output_contract_kind for node in plan.nodes]
+    assert "campaign_plan" in kinds
+    assert any(kind in ("strategy_review", "launch_evaluation") for kind in kinds)
+    expected = [
+        4096
+        if kind == "campaign_plan"
+        else 3072
+        if kind in ("strategy_review", "launch_evaluation")
+        else 2048
+        for kind in kinds
+    ]
+    assert agent_loop.output_budgets == expected
 
 
 async def test_runner_repairs_incomplete_artifact_before_recording(tmp_path: Path) -> None:

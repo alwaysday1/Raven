@@ -46,6 +46,7 @@ class ArtifactContract(StrictModel):
     evidence_required: bool = True
     validator_refs: list[str] = []
     acceptance_rubric: list[str] = []
+    max_output_tokens: int | None = None
 
 
 class ContractReport(StrictModel):
@@ -95,13 +96,21 @@ VALIDATORS: dict[str, Callable[[str], bool]] = {
 }
 
 
-def _contract(kind: str, title: str, *, validators: list[str] | None = None, rubric: list[str] | None = None) -> ArtifactContract:
+def _contract(
+    kind: str,
+    title: str,
+    *,
+    validators: list[str] | None = None,
+    rubric: list[str] | None = None,
+    max_output_tokens: int | None = None,
+) -> ArtifactContract:
     return ArtifactContract(
         kind=kind,
         title=title,
         required_sections=list(REQUIRED_SECTIONS),
         validator_refs=validators or [],
         acceptance_rubric=rubric or [],
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -125,12 +134,14 @@ CONTRACTS: dict[str, ArtifactContract] = {
             "Every gap between what the evidence establishes and what the positioning asserts is called out.",
             "Recommended decisions are ranked and costed, not just listed.",
         ],
+        max_output_tokens=3072,
     ),
     "campaign_plan": _contract(
         "campaign_plan",
         "Campaign execution plan",
         validators=["campaign_day_table"],
         rubric=["The 14-day table names an owner, channel, and success metric for every day."],
+        max_output_tokens=4096,
     ),
     "content_plan": _contract(
         "content_plan",
@@ -142,6 +153,7 @@ CONTRACTS: dict[str, ArtifactContract] = {
         "Launch evaluation",
         validators=["review_verdict"],
         rubric=["States pass, improve, or fail against the mission objective, not artifact formatting."],
+        max_output_tokens=3072,
     ),
 }
 
