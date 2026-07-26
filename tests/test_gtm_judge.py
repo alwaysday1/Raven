@@ -161,7 +161,17 @@ def test_judge_capsule_excludes_activity_and_reasoning(tmp_path: Path) -> None:
     prompt = loop.prompts[0]
     assert "Positioned against alternatives." in prompt
     assert "https://example.test/a" in prompt
-    for leaked in ("work_item.", "skill.invoked", "mission.created", "MissionEvent"):
+    assert "Durable missions." in prompt
+    assert "ok=True" in prompt
+    for leaked in (
+        "work_item.",
+        "skill.invoked",
+        "mission.created",
+        "MissionEvent",
+        "producer_worker_id",
+        "producer_invocation_id",
+        "plan_node_id",
+    ):
         assert leaked not in prompt
 
 
@@ -231,3 +241,55 @@ def test_capsule_builder_lists_required_kinds_and_cost() -> None:
     assert "positioning_brief" in capsule
     assert "1.25" in capsule
     assert "# Judge" in capsule
+
+
+def test_capsule_builder_includes_evidence_excerpt() -> None:
+    capsule = build_judge_capsule(
+        objective="Promote Raven.",
+        required_kinds=[],
+        artifacts=[],
+        evidence=[
+            EvidenceRecord(
+                source_url="https://example.test/pricing",
+                retrieved_with="market_signal_search",
+                excerpt="Competitor X prices at $40 per seat per month.",
+                content_digest="sha256:abc",
+            )
+        ],
+        usage_cost_usd=0.0,
+        skill_body="# Judge",
+    )
+    assert "$40 per seat per month" in capsule
+
+
+def test_capsule_builder_reports_a_failing_artifacts_missing_sections() -> None:
+    capsule = build_judge_capsule(
+        objective="Promote Raven.",
+        required_kinds=[],
+        artifacts=[
+            Artifact(
+                kind="positioning_brief",
+                title="Positioning brief",
+                summary="Incomplete.",
+                content="## Findings\nOnly one section.",
+            )
+        ],
+        evidence=[],
+        usage_cost_usd=0.0,
+        skill_body="# Judge",
+    )
+    assert "ok=False" in capsule
+    assert "next steps" in capsule
+
+
+def test_capsule_builder_includes_elapsed_time() -> None:
+    capsule = build_judge_capsule(
+        objective="Promote Raven.",
+        required_kinds=[],
+        artifacts=[],
+        evidence=[],
+        usage_cost_usd=0.0,
+        skill_body="# Judge",
+        elapsed_seconds=125.4,
+    )
+    assert "125.4" in capsule

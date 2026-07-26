@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from typing import Any
 
-from raven.gtm.contracts import CONTRACTS, extract_review_verdict, get_contract, validate_artifact
+from raven.gtm.contracts import (
+    CONTRACTS,
+    contract_for_artifact_kind,
+    extract_review_verdict,
+    get_contract,
+    validate_artifact,
+)
 from raven.gtm.models import (
     Artifact,
     EvaluationResult,
     EvidenceRecord,
+    GtmMission,
     HostIdentity,
     SkillInvocation,
     UsageTotals,
@@ -22,10 +30,36 @@ from raven.spine.turn import Origin, TurnRequest
 _EVALUATION_CONTRACT_KIND = "launch_evaluation"
 _EVALUATION_NODE_ID = "evaluation"
 _JUDGE_TIMEOUT_SECONDS = 300
-_JUDGE_MAX_OUTPUT_TOKENS = 3072
+_JUDGE_MAX_WALL_CLOCK_CAP = 900
+_DEFAULT_MAX_OUTPUT_TOKENS = 2048
 _ARTIFACT_EXCERPT = 6000
 _EVIDENCE_LIMIT = 20
+# 20 records (_EVIDENCE_LIMIT) * this limit keeps the evidence block in the same
+# order of magnitude as a single artifact excerpt (_ARTIFACT_EXCERPT), while
+# staying long enough to hold a full sentence carrying the disputed figure.
+_EVIDENCE_EXCERPT_LIMIT = 300
 _MAX_FINDINGS = 8
+
+
+def _elapsed_seconds(mission: GtmMission) -> float | None:
+    try:
+        created = datetime.fromisoformat(mission.created_at)
+        updated = datetime.fromisoformat(mission.updated_at)
+    except ValueError:
+        return None
+    return max((updated - created).total_seconds(), 0.0)
+
+
+def _validator_line(artifact: Artifact) -> str:
+    report = validate_artifact(contract_for_artifact_kind(artifact.kind), artifact.content)
+    if report.ok:
+        return f"- Artifact {artifact.id} ({artifact.kind}): ok=True"
+    missing = ", ".join(report.missing_sections) or "none"
+    failed = ", ".join(report.failed_validators) or "none"
+    return (
+        f"- Artifact {artifact.id} ({artifact.kind}): ok=False, "
+        f"missing_sections=[{missing}], failed_validators=[{failed}]"
+    )
 
 
 def build_judge_capsule(
@@ -36,13 +70,15 @@ def build_judge_capsule(
     evidence: list[EvidenceRecord],
     usage_cost_usd: float,
     skill_body: str,
+    elapsed_seconds: float | None = None,
 ) -> str:
     artifact_block = "\n\n".join(
         f"Artifact {artifact.id} ({artifact.kind}): {artifact.title}\n{artifact.content[:_ARTIFACT_EXCERPT]}"
         for artifact in artifacts
     ) or "No artifacts were produced."
     evidence_block = "\n".join(
-        f"{record.id} {record.source_url} retrieved with {record.retrieved_with} at {record.retrieved_at}"
+        f"{record.id} {record.source_url} retrieved with {record.retrieved_with} at {record.retrieved_at}\n"
+        f"  Excerpt: {record.excerpt[:_EVIDENCE_EXCERPT_LIMIT] or '(none recorded)'}"
         for record in evidence[:_EVIDENCE_LIMIT]
     ) or "No evidence was recorded."
     contract_block = "\n".join(
@@ -50,6 +86,8 @@ def build_judge_capsule(
         for kind in required_kinds
         if kind in CONTRACTS
     ) or "- None declared."
+    validator_block = "\n".join(_validator_line(artifact) for artifact in artifacts) or "- No artifacts to validate."
+    elapsed_line = f"{elapsed_seconds:.1f} seconds" if elapsed_seconds is not None else "unknown"
     return (
         f"--- SKILL gtm-deliverable-judge ---\n{skill_body}\n--- END SKILL ---\n\n"
         f"Mission objective: {objective}\n\n"
@@ -57,7 +95,9 @@ def build_judge_capsule(
         f"Deliverable contracts:\n{contract_block}\n\n"
         f"Artifacts under review:\n{artifact_block}\n\n"
         f"Recorded evidence:\n{evidence_block}\n\n"
-        f"Total cost so far: {usage_cost_usd:.2f} USD.\n\n"
+        f"Deterministic validator results:\n{validator_block}\n\n"
+        f"Total cost so far: {usage_cost_usd:.2f} USD.\n"
+        f"Elapsed mission time: {elapsed_line}.\n\n"
         "Judge only what is above. You cannot see how these artifacts were produced and must not ask for more."
     )
 
@@ -130,6 +170,7 @@ class IndependentJudge:
                             evidence=mission.evidence_records,
                             usage_cost_usd=mission.usage.cost_usd,
                             skill_body=descriptor.body,
+                            elapsed_seconds=_elapsed_seconds(mission),
                         ),
                         conversation=(
                             f"mission:{mission_id}:evaluation:{len(mission.evaluations) + 1}"
