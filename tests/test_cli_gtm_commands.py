@@ -20,7 +20,7 @@ def test_cli_creates_lists_and_advances_demo(tmp_path: Path, monkeypatch):
     assert created.exit_code == 0
     mission = json.loads(created.stdout)
     assert mission["leader"]["platform"] == "codex"
-    assert len(mission["workers"]) == 5
+    assert len(mission["work_items"]) == 5
 
     advanced = runner.invoke(gtm_commands.gtm_app, ["advance", mission["id"], "--json"])
     assert advanced.exit_code == 0

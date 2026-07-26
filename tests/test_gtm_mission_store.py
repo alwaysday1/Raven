@@ -13,7 +13,7 @@ from raven.gtm import (
     GtmMissionStore,
     HostIdentity,
     UsageTotals,
-    WorkerRun,
+    WorkItem,
 )
 
 
@@ -37,7 +37,7 @@ def test_store_honors_gtm_store_environment_override(tmp_path: Path, monkeypatch
     assert GtmMissionService().get_mission(mission.id).id == mission.id
 
 
-def test_mission_persists_host_workers_artifacts_and_usage(tmp_path: Path):
+def test_mission_persists_host_work_items_artifacts_and_usage(tmp_path: Path):
     service = build_service(tmp_path)
     mission = service.create_mission(
         title="Promote Raven",
@@ -45,7 +45,7 @@ def test_mission_persists_host_workers_artifacts_and_usage(tmp_path: Path):
         brand="Raven",
         leader=HostIdentity(platform="codex", label="Codex"),
     )
-    worker = WorkerRun(
+    worker = WorkItem(
         role="signal_scout",
         label="Market Signal Scout",
         task="Find high-signal discussions about persistent agent organizations.",
@@ -54,8 +54,8 @@ def test_mission_persists_host_workers_artifacts_and_usage(tmp_path: Path):
         provider="raven-router",
     )
 
-    service.delegate_worker(mission.id, worker)
-    service.update_worker(
+    service.add_work_item(mission.id, worker)
+    service.update_work_item(
         mission.id,
         worker.id,
         status="completed",
@@ -77,7 +77,7 @@ def test_mission_persists_host_workers_artifacts_and_usage(tmp_path: Path):
     reloaded = build_service(tmp_path).get_mission(mission.id)
 
     assert reloaded.leader.platform == "codex"
-    assert reloaded.workers[0].status == "completed"
+    assert reloaded.work_items[0].status == "completed"
     assert reloaded.artifacts[0].kind == "market_signal_report"
     assert reloaded.usage.input_tokens == 2400
     assert reloaded.usage.cost_usd == 0.04
@@ -148,7 +148,7 @@ def test_evolution_rejects_ungoverned_transition(tmp_path: Path) -> None:
         service.set_evolution_status(mission.id, proposal.id, status="promoted")
 
 
-def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path: Path) -> None:
+def test_retry_preserves_completed_artifacts_and_resets_failed_work_items(tmp_path: Path) -> None:
     service = build_service(tmp_path)
     mission = service.create_mission(
         title="Promote Raven",
@@ -156,7 +156,7 @@ def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path:
         brand="Raven",
         leader=HostIdentity(platform="raven", label="Raven"),
     )
-    completed = WorkerRun(
+    completed = WorkItem(
         role="researcher",
         label="Researcher",
         task="Collect evidence.",
@@ -164,7 +164,7 @@ def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path:
         model="test-model",
         provider="test-provider",
     )
-    failed = WorkerRun(
+    failed = WorkItem(
         role="operator",
         label="Operator",
         task="Create the launch plan.",
@@ -172,10 +172,10 @@ def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path:
         model="test-model",
         provider="test-provider",
     )
-    service.delegate_worker(mission.id, completed)
-    service.delegate_worker(mission.id, failed)
-    service.update_worker(mission.id, completed.id, status="completed", usage=UsageTotals(input_tokens=10))
-    service.update_worker(mission.id, failed.id, status="failed", summary="timeout", usage=UsageTotals(input_tokens=20))
+    service.add_work_item(mission.id, completed)
+    service.add_work_item(mission.id, failed)
+    service.update_work_item(mission.id, completed.id, status="completed", usage=UsageTotals(input_tokens=10))
+    service.update_work_item(mission.id, failed.id, status="failed", summary="timeout", usage=UsageTotals(input_tokens=20))
     service.add_artifact(
         mission.id,
         Artifact(
@@ -189,9 +189,11 @@ def test_retry_preserves_completed_artifacts_and_resets_failed_workers(tmp_path:
 
     retried = service.prepare_mission_retry(mission.id)
 
-    assert retried.workers[0].status == "completed"
-    assert retried.workers[1].status == "queued"
-    assert retried.workers[1].summary is None
+    assert retried.work_items[0].status == "completed"
+    assert retried.work_items[0].attempt == 0
+    assert retried.work_items[1].status == "queued"
+    assert retried.work_items[1].summary is None
+    assert retried.work_items[1].attempt == 1
     assert retried.usage.input_tokens == 10
     assert len(retried.artifacts) == 1
     assert retried.events[-1].type == "mission.resumed"

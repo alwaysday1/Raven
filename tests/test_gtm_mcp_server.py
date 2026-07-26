@@ -20,8 +20,8 @@ async def test_mcp_server_exposes_host_led_mission_tools(tmp_path: Path):
 
     assert "raven_gtm_list_missions" in names
     assert "raven_gtm_create_mission" in names
-    assert "raven_gtm_delegate_worker" in names
-    assert "raven_gtm_start_worker" in names
+    assert "raven_gtm_add_work_item" in names
+    assert "raven_gtm_start_work_item" in names
     assert "raven_gtm_record_artifact" in names
     assert "raven_gtm_set_evolution_status" in names
     assert "raven_gtm_handoff" in names

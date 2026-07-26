@@ -18,8 +18,8 @@ def test_gtm_workflow_reaches_evolution_and_cross_host_handoff(tmp_path: Path):
 
     assert mission.status == "completed"
     assert mission.leader.platform == "claude_code"
-    assert len(mission.workers) == 5
-    assert all(worker.status == "completed" for worker in mission.workers)
+    assert len(mission.work_items) == 5
+    assert all(worker.status == "completed" for worker in mission.work_items)
     assert len(mission.artifacts) == 4
     assert mission.evaluations[-1].score_after == 0.86
     assert mission.evolutions[-1].status == "promoted"

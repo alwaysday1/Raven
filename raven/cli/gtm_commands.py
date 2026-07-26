@@ -63,7 +63,7 @@ def list_missions(json_output: bool = typer.Option(False, "--json")) -> None:
     table.add_column("Title")
     table.add_column("Leader")
     table.add_column("Status")
-    table.add_column("Workers", justify="right")
+    table.add_column("Work items", justify="right")
     table.add_column("Artifacts", justify="right")
     for mission in missions:
         table.add_row(
@@ -71,7 +71,7 @@ def list_missions(json_output: bool = typer.Option(False, "--json")) -> None:
             mission.title,
             mission.leader.label,
             mission.status,
-            str(len(mission.workers)),
+            str(len(mission.work_items)),
             str(len(mission.artifacts)),
         )
     console.print(table)

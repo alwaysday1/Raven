@@ -43,9 +43,9 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                     "session_ref": "codex:mission-continuity",
                 },
             )
-            worker = await call(
+            work_item = await call(
                 session,
-                "raven_gtm_delegate_worker",
+                "raven_gtm_add_work_item",
                 {
                     "mission_id": mission["id"],
                     "role": "market_signal_scout",
@@ -56,18 +56,18 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                     "provider": "codex",
                 },
             )
-            worker_id = worker["workers"][0]["id"]
+            work_item_id = work_item["work_items"][0]["id"]
             await call(
                 session,
-                "raven_gtm_start_worker",
-                {"mission_id": mission["id"], "worker_id": worker_id},
+                "raven_gtm_start_work_item",
+                {"mission_id": mission["id"], "work_item_id": work_item_id},
             )
             await call(
                 session,
-                "raven_gtm_complete_worker",
+                "raven_gtm_complete_work_item",
                 {
                     "mission_id": mission["id"],
-                    "worker_id": worker_id,
+                    "work_item_id": work_item_id,
                     "summary": "Durable organization is the strongest differentiated narrative.",
                     "input_tokens": 1200,
                     "output_tokens": 240,
@@ -83,8 +83,8 @@ async def test_codex_to_claude_code_mission_handoff_over_real_mcp(tmp_path: Path
                     "title": "Durable Organization Positioning",
                     "summary": "Codex leads; Raven preserves and improves the organization.",
                     "content": "# Positioning\n\nThe organization survives the host session.",
-                    "producer_worker_id": worker_id,
-                    "evidence": [worker_id],
+                    "producer_worker_id": work_item_id,
+                    "evidence": [work_item_id],
                 },
             )
             evaluation = await call(

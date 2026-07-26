@@ -36,7 +36,7 @@ import type {
   GtmArtifact,
   GtmMission,
   GtmMissionEvent,
-  GtmWorkerRun
+  GtmWorkItem
 } from "@/lib/rpc/types";
 
 const COPY = {
@@ -220,7 +220,7 @@ function titleCase(value: string): string {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function localizedRole(worker: GtmWorkerRun, locale: GtmLocale): string {
+function localizedRole(worker: GtmWorkItem, locale: GtmLocale): string {
   return locale === "zh" ? ROLE_LABELS[worker.role] ?? worker.label : titleCase(worker.role);
 }
 
@@ -243,7 +243,7 @@ function eventLabel(event: GtmMissionEvent, locale: GtmLocale): string {
   return event.message;
 }
 
-function workerProgress(worker: GtmWorkerRun): number {
+function workerProgress(worker: GtmWorkItem): number {
   if (worker.status === "completed") return 100;
   if (worker.status === "running") return 62;
   if (worker.status === "failed" || worker.status === "cancelled") return 100;
@@ -256,31 +256,31 @@ function missionStage(mission: GtmMission): number {
   if (mission.evolutions.length) return 6;
   if (mission.evaluations.length) return 5;
   if (mission.artifacts.some((artifact) => artifact.kind === "campaign_plan")) return 4;
-  if (mission.workers.some((worker) => worker.model_tier === "premium" && worker.status === "completed")) return 3;
+  if (mission.work_items.some((worker) => worker.model_tier === "premium" && worker.status === "completed")) return 3;
   if (mission.artifacts.length) return 2;
-  if (mission.workers.some((worker) => worker.status === "running" || worker.status === "completed")) return 1;
+  if (mission.work_items.some((worker) => worker.status === "running" || worker.status === "completed")) return 1;
   return 0;
 }
 
-function WorkerCard({ locale, worker }: { locale: GtmLocale; worker: GtmWorkerRun }) {
-  return <article className={`gtm-worker gtm-status-${worker.status}`}>
+function WorkerCard({ locale, item }: { locale: GtmLocale; item: GtmWorkItem }) {
+  return <article className={`gtm-worker gtm-status-${item.status}`}>
     <header>
       <span className="gtm-worker-icon"><Bot size={18} /></span>
-      <span><strong>{worker.label}</strong><small>{localizedRole(worker, locale)}</small></span>
-      <span className={`gtm-tier gtm-tier-${worker.model_tier}`}>{worker.model_tier}</span>
+      <span><strong>{item.label}</strong><small>{localizedRole(item, locale)}</small></span>
+      <span className={`gtm-tier gtm-tier-${item.model_tier}`}>{item.model_tier}</span>
     </header>
-    <p>{worker.summary ?? worker.task}</p>
-    <div className="gtm-progress"><span style={{ width: `${workerProgress(worker)}%` }} /></div>
+    <p>{item.summary ?? item.task}</p>
+    <div className="gtm-progress"><span style={{ width: `${workerProgress(item)}%` }} /></div>
     <footer>
-      <span><Cpu size={13} /> {worker.model}</span>
-      <span>{worker.status === "completed" ? <Check size={13} /> : worker.status === "running" ? <Activity size={13} /> : <Clock3 size={13} />} {localizedStatus(worker.status, locale)}</span>
-      <span>{formatTokens(worker.usage.input_tokens + worker.usage.output_tokens, locale)} tok</span>
+      <span><Cpu size={13} /> {item.model}</span>
+      <span>{item.status === "completed" ? <Check size={13} /> : item.status === "running" ? <Activity size={13} /> : <Clock3 size={13} />} {localizedStatus(item.status, locale)}</span>
+      <span>{formatTokens(item.usage.input_tokens + item.usage.output_tokens, locale)} tok</span>
     </footer>
   </article>;
 }
 
-function ArtifactCard({ artifact, copy, locale, onOpen, workers }: { artifact: GtmArtifact; copy: typeof COPY.en | typeof COPY.zh; locale: GtmLocale; onOpen: () => void; workers: GtmWorkerRun[] }) {
-  const producer = workers.find((worker) => worker.id === artifact.producer_worker_id);
+function ArtifactCard({ artifact, copy, locale, onOpen, items }: { artifact: GtmArtifact; copy: typeof COPY.en | typeof COPY.zh; locale: GtmLocale; onOpen: () => void; items: GtmWorkItem[] }) {
+  const producer = items.find((item) => item.id === artifact.producer_worker_id);
   return <button className="gtm-artifact" onClick={onOpen} type="button">
     <div className="gtm-artifact-kind"><FileStack size={15} /> {locale === "zh" ? artifact.kind.replaceAll("_", " ") : titleCase(artifact.kind)}</div>
     <h3>{artifact.title}</h3>
@@ -351,9 +351,9 @@ export function GtmMissionControl() {
   }, []);
 
   const stage = selected ? missionStage(selected) : 0;
-  const completedWorkers = selected?.workers.filter((worker) => worker.status === "completed").length ?? 0;
+  const completedWorkers = selected?.work_items.filter((worker) => worker.status === "completed").length ?? 0;
   const totalTokens = selected ? selected.usage.input_tokens + selected.usage.output_tokens : 0;
-  const routedPercent = selected?.workers.length ? Math.round((selected.workers.filter((worker) => worker.task.trim()).length / selected.workers.length) * 100) : 0;
+  const routedPercent = selected?.work_items.length ? Math.round((selected.work_items.filter((worker) => worker.task.trim()).length / selected.work_items.length) * 100) : 0;
   const evaluation = selected?.evaluations.at(-1);
   const evolution = selected?.evolutions.at(-1);
   const recentEvents = useMemo(() => selected?.events.slice(-10).reverse() ?? [], [selected]);
@@ -419,7 +419,7 @@ export function GtmMissionControl() {
               {error && <div className="gtm-error">{error}</div>}
 
               <section className="gtm-metrics">
-                <article><span><UsersRound size={17} /> {copy.workers}</span><strong>{completedWorkers}<small> / {selected.workers.length}</small></strong><p>{copy.teamDescription}</p></article>
+                <article><span><UsersRound size={17} /> {copy.workers}</span><strong>{completedWorkers}<small> / {selected.work_items.length}</small></strong><p>{copy.teamDescription}</p></article>
                 <article><span><FileStack size={17} /> {copy.artifacts}</span><strong>{selected.artifacts.length}</strong><p>{copy.artifactsDescription}</p></article>
                 <article><span><Gauge size={17} /> {copy.tokens}</span><strong>{formatTokens(totalTokens, locale)}</strong><p>{copy.tokensDescription}</p></article>
                 <article><span><Zap size={17} /> {copy.routed}</span><strong>{routedPercent}%</strong><p>{copy.routedDescription}</p></article>
@@ -438,7 +438,7 @@ export function GtmMissionControl() {
               <div className="gtm-two-column">
                 <section className="gtm-panel">
                   <header><div><span className="gtm-section-kicker">{copy.teamKicker}</span><h2>{copy.teamHeading}</h2></div><Cpu size={22} /></header>
-                  <div className="gtm-worker-grid">{selected.workers.map((worker) => <WorkerCard key={worker.id} locale={locale} worker={worker} />)}</div>
+                  <div className="gtm-worker-grid">{selected.work_items.map((item) => <WorkerCard key={item.id} locale={locale} item={item} />)}</div>
                 </section>
                 <section className="gtm-panel gtm-timeline">
                   <header><div><span className="gtm-section-kicker">{copy.ledgerKicker}</span><h2>{copy.ledgerHeading}</h2></div><Activity size={22} /></header>
@@ -448,7 +448,7 @@ export function GtmMissionControl() {
 
               <section className="gtm-panel">
                 <header><div><span className="gtm-section-kicker">{copy.artifactsKicker}</span><h2>{copy.artifactsHeading}</h2></div><Layers3 size={22} /></header>
-                {selected.artifacts.length ? <div className="gtm-artifact-grid">{selected.artifacts.map((artifact) => <ArtifactCard artifact={artifact} copy={copy} key={artifact.id} locale={locale} onOpen={() => setOpenArtifact(artifact)} workers={selected.workers} />)}</div>
+                {selected.artifacts.length ? <div className="gtm-artifact-grid">{selected.artifacts.map((artifact) => <ArtifactCard artifact={artifact} copy={copy} key={artifact.id} locale={locale} onOpen={() => setOpenArtifact(artifact)} items={selected.work_items} />)}</div>
                   : <div className="gtm-empty-panel"><FileStack size={22} /> {copy.artifactsEmpty}</div>}
               </section>
 

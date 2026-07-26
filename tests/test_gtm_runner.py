@@ -115,10 +115,10 @@ async def test_standalone_runner_delivers_artifacts_and_proposes_candidate(tmp_p
     mission = service.get_mission(created["mission"]["id"])
     assert mission.status == "completed"
     assert mission.leader.platform == "raven"
-    assert len(mission.workers) == 5
-    assert all(worker.status == "completed" for worker in mission.workers)
-    assert all(worker.model == "test-model" for worker in mission.workers)
-    assert all(worker.provider == "openrouter" for worker in mission.workers)
+    assert len(mission.work_items) == 5
+    assert all(worker.status == "completed" for worker in mission.work_items)
+    assert all(worker.model == "test-model" for worker in mission.work_items)
+    assert all(worker.provider == "openrouter" for worker in mission.work_items)
     assert len(mission.artifacts) == 5
     assert mission.usage.input_tokens == 500
     assert mission.evaluations[-1].verdict == "pass"
@@ -199,7 +199,7 @@ async def test_create_supports_science_template(tmp_path: Path) -> None:
     mission = result["mission"]
     assert mission["leader"]["platform"] == "raven"
     assert mission["metadata"]["template_id"] == "ai_science"
-    assert [worker["role"] for worker in mission["workers"]][0] == "literature_scout"
+    assert [worker["role"] for worker in mission["work_items"]][0] == "literature_scout"
 
 
 def test_artifact_completeness_requires_all_sections() -> None:

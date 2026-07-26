@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.demo import GtmDemoRunner
 from raven.gtm.evidence import EvidenceNotFoundError, EvidenceValidationError, GtmEvidenceStore
-from raven.gtm.models import HostIdentity, WorkerRun
+from raven.gtm.models import HostIdentity, WorkItem
 from raven.gtm.runner import AgentLoopFactory, RavenMissionRunner
 from raven.gtm.service import GtmMissionService
 from raven.gtm.store import MissionNotFoundError
@@ -144,15 +144,16 @@ async def gtm_create(params: dict, *, service: GtmMissionService | None = None) 
         },
     )
     for worker in template.workers:
-        mission = mission_service.delegate_worker(
+        mission = mission_service.add_work_item(
             mission.id,
-            WorkerRun(
+            WorkItem(
                 role=worker.role,
                 label=worker.label,
                 task=worker.task,
                 model_tier=worker.model_tier,
                 model="runtime-selected",
                 provider="raven",
+                plan_node_id=worker.role,
             ),
         )
     return {"mission": mission.model_dump(mode="json")}
@@ -183,9 +184,9 @@ async def gtm_run(
     active_task = _MISSION_TASKS.get(mission_id)
     if active_task is not None and not active_task.done():
         raise ConfigValidationError("Mission is already running", data={"mission_id": mission_id})
-    if mission.status == "completed" or all(worker.status == "completed" for worker in mission.workers):
+    if mission.status == "completed" or all(worker.status == "completed" for worker in mission.work_items):
         raise ConfigValidationError("Mission has already completed", data={"mission_id": mission_id})
-    if any(worker.status != "queued" for worker in mission.workers):
+    if any(worker.status != "queued" for worker in mission.work_items):
         mission = mission_service.prepare_mission_retry(mission_id)
     if agent_loop_factory is None:
         raise ConfigValidationError("Raven AgentLoop is unavailable. Configure a model in Raven Web first.")

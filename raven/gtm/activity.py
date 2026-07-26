@@ -21,8 +21,8 @@ class MissionActivityEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    worker_id: str
-    worker_label: str
+    work_item_id: str
+    work_item_label: str
     attempt: int
     sequence: int
     tool_name: str
@@ -42,15 +42,15 @@ class GtmMissionActivityReader:
     def list(self, mission: GtmMission) -> list[MissionActivityEntry]:
         if not _MISSION_ID_RE.fullmatch(mission.id) or not self.sessions_dir.is_dir():
             return []
-        worker_labels = {worker.id: worker.label for worker in mission.workers}
+        work_item_labels = {worker.id: worker.label for worker in mission.work_items}
         entries: list[MissionActivityEntry] = []
         for path in sorted(self.sessions_dir.glob(f"{mission.id}_worker_*.jsonl")):
-            entries.extend(self._read_file(path, worker_labels))
-        return sorted(entries, key=lambda item: (item.captured_at or "", item.worker_id, item.sequence))
+            entries.extend(self._read_file(path, work_item_labels))
+        return sorted(entries, key=lambda item: (item.captured_at or "", item.work_item_id, item.sequence))
 
-    def _read_file(self, path: Path, worker_labels: dict[str, str]) -> list[MissionActivityEntry]:
-        worker_id = self._worker_id(path.name, worker_labels)
-        if worker_id is None:
+    def _read_file(self, path: Path, work_item_labels: dict[str, str]) -> list[MissionActivityEntry]:
+        work_item_id = self._work_item_id(path.name, work_item_labels)
+        if work_item_id is None:
             return []
         attempt_match = _ATTEMPT_RE.search(path.name)
         attempt = int(attempt_match.group(1)) if attempt_match else 1
@@ -89,8 +89,8 @@ class GtmMissionActivityReader:
             entries.append(
                 MissionActivityEntry(
                     id=call_id or f"{path.stem}:{sequence}",
-                    worker_id=worker_id,
-                    worker_label=worker_labels[worker_id],
+                    work_item_id=work_item_id,
+                    work_item_label=work_item_labels[work_item_id],
                     attempt=attempt,
                     sequence=sequence,
                     tool_name=tool_name,
@@ -105,8 +105,8 @@ class GtmMissionActivityReader:
         return entries
 
     @staticmethod
-    def _worker_id(filename: str, worker_labels: dict[str, str]) -> str | None:
-        return next((worker_id for worker_id in worker_labels if f"_worker_{worker_id}" in filename), None)
+    def _work_item_id(filename: str, work_item_labels: dict[str, str]) -> str | None:
+        return next((work_item_id for work_item_id in work_item_labels if f"_worker_{work_item_id}" in filename), None)
 
     @staticmethod
     def _arguments(value: Any) -> dict[str, Any]:

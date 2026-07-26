@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from raven.gtm.activity import GtmMissionActivityReader
-from raven.gtm.models import GtmMission, HostIdentity, WorkerRun
+from raven.gtm.models import GtmMission, HostIdentity, WorkItem
 
 
 def _mission() -> GtmMission:
@@ -14,8 +14,8 @@ def _mission() -> GtmMission:
         objective="Produce a verified launch plan.",
         brand="Raven",
         leader=HostIdentity(platform="raven", label="Raven"),
-        workers=[
-            WorkerRun(
+        work_items=[
+            WorkItem(
                 id="worker_research123",
                 role="researcher",
                 label="Researcher",

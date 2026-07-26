@@ -13,7 +13,7 @@ from raven.gtm.models import (
     EvolutionProposal,
     HostIdentity,
     UsageTotals,
-    WorkerRun,
+    WorkItem,
 )
 from raven.gtm.service import GtmMissionService
 
@@ -25,7 +25,7 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
         "Raven GTM",
         instructions=(
             "Codex or Claude Code remains the lead agent. Persist the organization in this order: list or create a "
-            "mission, delegate and start workers, complete workers with measured usage, record artifacts, record an "
+            "mission, add and start work items, complete work items with measured usage, record artifacts, record an "
             "independent evaluation, propose an evidence-linked evolution, validate it, promote it, then hand off "
             "leadership when another host resumes. Never invent token or cost measurements."
         ),
@@ -59,7 +59,7 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
         return mission.model_dump(mode="json")
 
     @server.tool()
-    def raven_gtm_delegate_worker(
+    def raven_gtm_add_work_item(
         mission_id: str,
         role: str,
         label: str,
@@ -68,10 +68,10 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
         model: str,
         provider: str,
     ) -> dict[str, Any]:
-        """Register a heterogeneous worker selected and executed by the host agent."""
-        mission = mission_service.delegate_worker(
+        """Register a heterogeneous work item selected and executed by the host agent."""
+        mission = mission_service.add_work_item(
             mission_id,
-            WorkerRun(
+            WorkItem(
                 role=role,
                 label=label,
                 task=task,
@@ -83,24 +83,24 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
         return mission.model_dump(mode="json")
 
     @server.tool()
-    def raven_gtm_start_worker(mission_id: str, worker_id: str) -> dict[str, Any]:
-        """Mark a delegated worker as running so Raven Web reflects live execution."""
-        mission = mission_service.update_worker(mission_id, worker_id, status="running")
+    def raven_gtm_start_work_item(mission_id: str, work_item_id: str) -> dict[str, Any]:
+        """Mark an added work item as running so Raven Web reflects live execution."""
+        mission = mission_service.update_work_item(mission_id, work_item_id, status="running")
         return mission.model_dump(mode="json")
 
     @server.tool()
-    def raven_gtm_complete_worker(
+    def raven_gtm_complete_work_item(
         mission_id: str,
-        worker_id: str,
+        work_item_id: str,
         summary: str,
         input_tokens: int = 0,
         output_tokens: int = 0,
         cost_usd: float = 0.0,
     ) -> dict[str, Any]:
-        """Persist a worker result with measured token and cost usage."""
-        mission = mission_service.update_worker(
+        """Persist a work item result with measured token and cost usage."""
+        mission = mission_service.update_work_item(
             mission_id,
-            worker_id,
+            work_item_id,
             status="completed",
             summary=summary,
             usage=UsageTotals(
@@ -215,7 +215,7 @@ def create_mcp_server(service: GtmMissionService | None = None) -> FastMCP:
 
     @server.tool()
     def raven_gtm_get_mission(mission_id: str) -> dict[str, Any]:
-        """Read workers, artifacts, usage, evaluation, capabilities, and handoff history."""
+        """Read work items, artifacts, usage, evaluation, capabilities, and handoff history."""
         return mission_service.get_mission(mission_id).model_dump(mode="json")
 
     @server.tool()

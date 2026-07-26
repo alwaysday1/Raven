@@ -128,7 +128,7 @@ export interface SkillHubSearchResult {
 
 export type GtmHostPlatform = "codex" | "claude_code" | "raven";
 export type GtmMissionStatus = "draft" | "active" | "paused" | "completed" | "failed";
-export type GtmWorkerStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type GtmWorkItemStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type GtmEvolutionStatus = "proposed" | "validated" | "canary" | "promoted" | "rejected" | "rolled_back";
 
 export interface GtmHostIdentity {
@@ -143,7 +143,7 @@ export interface GtmUsageTotals {
   cost_usd: number;
 }
 
-export interface GtmWorkerRun {
+export interface GtmWorkItem {
   id: string;
   role: string;
   label: string;
@@ -151,7 +151,11 @@ export interface GtmWorkerRun {
   model_tier: "fast" | "balanced" | "premium" | "judge" | "local";
   model: string;
   provider: string;
-  status: GtmWorkerStatus;
+  status: GtmWorkItemStatus;
+  plan_node_id?: string | null;
+  skill_refs: string[];
+  attempt: number;
+  assigned_host?: GtmHostIdentity | null;
   summary?: string | null;
   usage: GtmUsageTotals;
   created_at: string;
@@ -212,8 +216,8 @@ export interface GtmMissionEvent {
 
 export interface GtmMissionActivity {
   id: string;
-  worker_id: string;
-  worker_label: string;
+  work_item_id: string;
+  work_item_label: string;
   attempt: number;
   sequence: number;
   tool_name: string;
@@ -232,7 +236,7 @@ export interface GtmMission {
   brand: string;
   status: GtmMissionStatus;
   leader: GtmHostIdentity;
-  workers: GtmWorkerRun[];
+  work_items: GtmWorkItem[];
   artifacts: GtmArtifact[];
   evaluations: GtmEvaluationResult[];
   evolutions: GtmEvolutionProposal[];

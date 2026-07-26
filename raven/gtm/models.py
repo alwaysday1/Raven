@@ -23,7 +23,7 @@ class StrictModel(BaseModel):
 
 HostPlatform = Literal["codex", "claude_code", "raven"]
 MissionStatus = Literal["draft", "active", "paused", "completed", "failed"]
-WorkerStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+WorkItemStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
 EvolutionStatus = Literal["proposed", "validated", "canary", "promoted", "rejected", "rolled_back"]
 
 
@@ -67,15 +67,19 @@ class SkillInvocation(StrictModel):
     finished_at: str | None = None
 
 
-class WorkerRun(StrictModel):
-    id: str = Field(default_factory=lambda: new_id("worker"))
+class WorkItem(StrictModel):
+    id: str = Field(default_factory=lambda: new_id("work"))
     role: str
     label: str
     task: str
     model_tier: Literal["fast", "balanced", "premium", "judge", "local"]
     model: str
     provider: str
-    status: WorkerStatus = "queued"
+    status: WorkItemStatus = "queued"
+    plan_node_id: str | None = None
+    skill_refs: list[str] = Field(default_factory=list)
+    attempt: int = 0
+    assigned_host: HostIdentity | None = None
     summary: str | None = None
     usage: UsageTotals = Field(default_factory=UsageTotals)
     created_at: str = Field(default_factory=utc_now)
@@ -135,7 +139,7 @@ class GtmMission(StrictModel):
     brand: str
     status: MissionStatus = "active"
     leader: HostIdentity
-    workers: list[WorkerRun] = Field(default_factory=list)
+    work_items: list[WorkItem] = Field(default_factory=list)
     artifacts: list[Artifact] = Field(default_factory=list)
     evaluations: list[EvaluationResult] = Field(default_factory=list)
     evolutions: list[EvolutionProposal] = Field(default_factory=list)
@@ -160,7 +164,8 @@ __all__ = [
     "MissionEvent",
     "SkillInvocation",
     "UsageTotals",
-    "WorkerRun",
+    "WorkItem",
+    "WorkItemStatus",
     "new_id",
     "utc_now",
 ]

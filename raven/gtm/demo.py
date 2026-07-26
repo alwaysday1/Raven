@@ -10,7 +10,7 @@ from raven.gtm.models import (
     HostIdentity,
     MissionEvent,
     UsageTotals,
-    WorkerRun,
+    WorkItem,
 )
 from raven.gtm.service import GtmMissionService
 
@@ -31,7 +31,7 @@ class GtmDemoRunner:
             metadata={"demo": True, "demo_stage": 0, "campaign": "Raven market launch"},
         )
         workers = [
-            WorkerRun(
+            WorkItem(
                 role="market_signal_scout",
                 label="Market Signal Scout",
                 task="Find the strongest market signal for durable agent organizations.",
@@ -39,7 +39,7 @@ class GtmDemoRunner:
                 model="configured:fast",
                 provider="raven-router",
             ),
-            WorkerRun(
+            WorkItem(
                 role="positioning_strategist",
                 label="Positioning Strategist",
                 task="Turn market signals into a differentiated Raven positioning brief.",
@@ -47,7 +47,7 @@ class GtmDemoRunner:
                 model="configured:balanced",
                 provider="raven-router",
             ),
-            WorkerRun(
+            WorkItem(
                 role="campaign_operator",
                 label="Campaign Operator",
                 task="Produce the Raven market launch campaign and reusable deliverables.",
@@ -55,7 +55,7 @@ class GtmDemoRunner:
                 model="configured:fast",
                 provider="raven-router",
             ),
-            WorkerRun(
+            WorkItem(
                 role="strategy_advisor",
                 label="Strategy Advisor",
                 task="Challenge the narrative, identify risk, and make the high-judgment positioning call.",
@@ -63,7 +63,7 @@ class GtmDemoRunner:
                 model="configured:premium",
                 provider="raven-router",
             ),
-            WorkerRun(
+            WorkItem(
                 role="growth_evaluator",
                 label="Growth Evaluator",
                 task="Compare the original and evolved campaign against measurable market criteria.",
@@ -73,7 +73,7 @@ class GtmDemoRunner:
             ),
         ]
         for worker in workers:
-            mission = self.service.delegate_worker(mission.id, worker)
+            mission = self.service.add_work_item(mission.id, worker)
         return mission
 
     def advance(self, mission_id: str) -> GtmMission:
@@ -100,17 +100,17 @@ class GtmDemoRunner:
 
         return self.service.store.mutate(mission_id, mark)
 
-    def _worker(self, mission: GtmMission, role: str) -> WorkerRun:
-        return next(worker for worker in mission.workers if worker.role == role)
+    def _worker(self, mission: GtmMission, role: str) -> WorkItem:
+        return next(worker for worker in mission.work_items if worker.role == role)
 
     def _start_research(self, mission: GtmMission) -> GtmMission:
         for role in ("market_signal_scout", "positioning_strategist"):
-            mission = self.service.update_worker(mission.id, self._worker(mission, role).id, status="running")
+            mission = self.service.update_work_item(mission.id, self._worker(mission, role).id, status="running")
         return mission
 
     def _finish_research(self, mission: GtmMission) -> GtmMission:
         scout = self._worker(mission, "market_signal_scout")
-        mission = self.service.update_worker(
+        mission = self.service.update_work_item(
             mission.id,
             scout.id,
             status="completed",
@@ -133,7 +133,7 @@ class GtmDemoRunner:
             ),
         )
         strategist = self._worker(mission, "positioning_strategist")
-        mission = self.service.update_worker(
+        mission = self.service.update_work_item(
             mission.id,
             strategist.id,
             status="completed",
@@ -158,8 +158,8 @@ class GtmDemoRunner:
 
     def _advisor_decision(self, mission: GtmMission) -> GtmMission:
         advisor = self._worker(mission, "strategy_advisor")
-        mission = self.service.update_worker(mission.id, advisor.id, status="running")
-        mission = self.service.update_worker(
+        mission = self.service.update_work_item(mission.id, advisor.id, status="running")
+        mission = self.service.update_work_item(
             mission.id,
             advisor.id,
             status="completed",
@@ -184,8 +184,8 @@ class GtmDemoRunner:
 
     def _campaign_delivery(self, mission: GtmMission) -> GtmMission:
         operator = self._worker(mission, "campaign_operator")
-        mission = self.service.update_worker(mission.id, operator.id, status="running")
-        mission = self.service.update_worker(
+        mission = self.service.update_work_item(mission.id, operator.id, status="running")
+        mission = self.service.update_work_item(
             mission.id,
             operator.id,
             status="completed",
@@ -211,8 +211,8 @@ class GtmDemoRunner:
 
     def _evaluate(self, mission: GtmMission) -> GtmMission:
         evaluator = self._worker(mission, "growth_evaluator")
-        mission = self.service.update_worker(mission.id, evaluator.id, status="running")
-        mission = self.service.update_worker(
+        mission = self.service.update_work_item(mission.id, evaluator.id, status="running")
+        mission = self.service.update_work_item(
             mission.id,
             evaluator.id,
             status="completed",

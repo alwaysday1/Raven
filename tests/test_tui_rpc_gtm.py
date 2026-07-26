@@ -37,7 +37,7 @@ async def test_gtm_demo_rpc_creates_lists_and_reads_mission(service: GtmMissionS
 
     assert [item["id"] for item in listed["missions"]] == [mission["id"]]
     assert fetched["mission"]["leader"]["platform"] == "codex"
-    assert len(fetched["mission"]["workers"]) == 5
+    assert len(fetched["mission"]["work_items"]) == 5
 
 
 async def test_gtm_demo_rpc_advances_to_handoff(service: GtmMissionService) -> None:
@@ -75,7 +75,8 @@ async def test_gtm_rpc_lists_templates_and_creates_raven_led_mission(service: Gt
 
     assert {item["id"] for item in templates["templates"]} == {"gtm", "ai_science", "research"}
     assert created["mission"]["leader"]["platform"] == "raven"
-    assert len(created["mission"]["workers"]) == 5
+    assert len(created["mission"]["work_items"]) == 5
+    assert created["mission"]["work_items"][0]["plan_node_id"] == created["mission"]["work_items"][0]["role"]
     assert created["mission"]["metadata"]["worker_timeout_seconds"] == 180
     assert created["mission"]["metadata"]["max_tool_iterations"] == 5
 

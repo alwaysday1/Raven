@@ -190,14 +190,14 @@ export function GtmArchitectureMissionEvidence() {
     </section>;
   }
 
-  const completedWorkers = mission.workers.filter((worker) => worker.status === "completed").length;
+  const completedWorkers = mission.work_items.filter((worker) => worker.status === "completed").length;
   const evaluation = mission.evaluations.at(-1);
   const evolution = mission.evolutions.at(-1);
   const campaignArtifact = mission.artifacts.find((artifact) => artifact.kind === "campaign_plan");
   const latestArtifact = mission.artifacts.at(-1);
   const sources = [...new Set(mission.artifacts.flatMap((artifact) => artifact.evidence).filter((item) => item.startsWith("http")))];
-  const models = [...new Set(mission.workers.filter((worker) => worker.model !== "runtime-selected").map((worker) => worker.model))];
-  const providers = [...new Set(mission.workers.filter((worker) => worker.provider !== "raven").map((worker) => worker.provider))];
+  const models = [...new Set(mission.work_items.filter((worker) => worker.model !== "runtime-selected").map((worker) => worker.model))];
+  const providers = [...new Set(mission.work_items.filter((worker) => worker.provider !== "raven").map((worker) => worker.provider))];
   const tokens = mission.usage.input_tokens + mission.usage.output_tokens;
   const failedEvents = mission.events.filter((event) => event.type === "mission.failed" || event.type === "worker.failed");
   const resumedEvents = mission.events.filter((event) => event.type === "mission.resumed");
@@ -240,7 +240,7 @@ export function GtmArchitectureMissionEvidence() {
 
     <div className="gtm-real-mission-summary">
       <article><small>MISSION STATUS</small><strong>{missionStatus(mission.status)}</strong><span>{mission.id}</span></article>
-      <article><small>SPECIALISTS</small><strong>{completedWorkers} / {mission.workers.length}</strong><span>角色隔离的 Task Capsule</span></article>
+      <article><small>SPECIALISTS</small><strong>{completedWorkers} / {mission.work_items.length}</strong><span>角色隔离的 Task Capsule</span></article>
       <article><small>ARTIFACTS</small><strong>{mission.artifacts.length}</strong><span>{sources.length} 条外部来源引用</span></article>
       <article><small>USAGE</small><strong>{formatNumber(tokens)}</strong><span>{formatCost(mission.usage.cost_usd)} 可追踪成本</span></article>
     </div>
@@ -256,7 +256,7 @@ export function GtmArchitectureMissionEvidence() {
       <article id="mission-workers">
         <header><span>02</span><Bot size={18} /><b>异构 Worker 被派发</b><small>{providers.join(" · ") || "Raven Router"}</small></header>
         <div className="gtm-proof-worker-list">
-          {mission.workers.map((worker) => <div key={worker.id}>
+          {mission.work_items.map((worker) => <div key={worker.id}>
             <i className={`status-${worker.status}`} />
             <strong>{worker.label}</strong>
             <span>{worker.model_tier}</span>
@@ -271,7 +271,7 @@ export function GtmArchitectureMissionEvidence() {
         {visibleActivity.length ? <div className="gtm-proof-activity-list">
           {visibleActivity.slice(0, 10).map((item) => <div className={`${item.status} ${item.verified ? "verified" : ""}`} key={`${item.id}-${item.sequence}`}>
             <i />
-            <div><strong>{item.tool_name}</strong><small>{item.worker_label} · attempt {item.attempt}</small></div>
+            <div><strong>{item.tool_name}</strong><small>{item.work_item_label} · attempt {item.attempt}</small></div>
             <p>{activitySummary(item)}</p>
             {item.target ? <code>{item.target}</code> : null}
             <b>{item.verified ? "VERIFIED" : item.status.toUpperCase()}</b>

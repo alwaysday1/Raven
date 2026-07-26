@@ -8,7 +8,7 @@ from raven.gtm.models import (
     GtmMission,
     HostIdentity,
     UsageTotals,
-    WorkerRun,
+    WorkItem,
 )
 from raven.gtm.service import GtmMissionService
 from raven.gtm.skills import SkillDescriptor, SkillResolutionError, SkillResolver
@@ -29,5 +29,5 @@ __all__ = [
     "SkillResolutionError",
     "SkillResolver",
     "UsageTotals",
-    "WorkerRun",
+    "WorkItem",
 ]

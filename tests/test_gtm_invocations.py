@@ -100,3 +100,35 @@ def test_close_unknown_invocation_raises(tmp_path: Path) -> None:
     mission = _mission(service)
     with pytest.raises(MissionNotFoundError):
         service.close_skill_invocation(mission.id, "skillrun_absent", outcome="success")
+
+
+def test_work_item_carries_plan_node_skill_refs_and_host(tmp_path: Path) -> None:
+    from raven.gtm.models import WorkItem
+
+    service = _service(tmp_path)
+    mission = _mission(service)
+    item = WorkItem(
+        role="market_signals",
+        label="Market signals",
+        task="Collect sourced market signals.",
+        model_tier="fast",
+        model="runtime-selected",
+        provider="raven",
+        plan_node_id="market_signals",
+        skill_refs=["local/gtm-market-signals"],
+    )
+    updated = service.add_work_item(mission.id, item)
+    assert [entry.id for entry in updated.work_items] == [item.id]
+    assert updated.work_items[0].skill_refs == ["local/gtm-market-signals"]
+    assert updated.work_items[0].plan_node_id == "market_signals"
+    assert updated.work_items[0].attempt == 0
+
+    ran = service.configure_work_item_runtime(
+        mission.id,
+        item.id,
+        model="test-model",
+        provider="openrouter",
+        assigned_host=HostIdentity(platform="raven", label="Raven Agent Loop"),
+    )
+    assert ran.work_items[0].assigned_host is not None
+    assert ran.work_items[0].assigned_host.label == "Raven Agent Loop"

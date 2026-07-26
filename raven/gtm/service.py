@@ -12,7 +12,7 @@ from raven.gtm.models import (
     MissionEvent,
     SkillInvocation,
     UsageTotals,
-    WorkerRun,
+    WorkItem,
     utc_now,
 )
 from raven.gtm.store import GtmMissionStore, MissionNotFoundError
@@ -63,82 +63,93 @@ class GtmMissionService:
         )
         return self.store.create(mission)
 
-    def delegate_worker(self, mission_id: str, worker: WorkerRun) -> GtmMission:
+    def add_work_item(self, mission_id: str, item: WorkItem) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
-            mission.workers.append(worker)
+            mission.work_items.append(item)
             mission.events.append(
                 MissionEvent(
-                    type="worker.delegated",
+                    type="work_item.added",
                     actor=mission.leader.platform,
-                    message=f"Delegated {worker.label} to {worker.model_tier} worker {worker.model}.",
-                    data={"worker_id": worker.id, "role": worker.role},
+                    message=f"Added work item {item.label} on the {item.model_tier} tier.",
+                    data={"work_item_id": item.id, "plan_node_id": item.plan_node_id, "skill_refs": item.skill_refs},
                 )
             )
             return mission
 
         return self.store.mutate(mission_id, apply)
 
-    def update_worker(
+    def update_work_item(
         self,
         mission_id: str,
-        worker_id: str,
+        item_id: str,
         *,
         status: str,
         summary: str | None = None,
         usage: UsageTotals | None = None,
     ) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
-            worker = next((item for item in mission.workers if item.id == worker_id), None)
-            if worker is None:
-                raise MissionNotFoundError(worker_id)
-            worker.status = status
-            if status == "running" and worker.started_at is None:
-                worker.started_at = utc_now()
+            item = next((entry for entry in mission.work_items if entry.id == item_id), None)
+            if item is None:
+                raise MissionNotFoundError(item_id)
+            item.status = status
+            if status == "running" and item.started_at is None:
+                item.started_at = utc_now()
             if status in {"completed", "failed", "cancelled"}:
-                worker.completed_at = utc_now()
+                item.completed_at = utc_now()
             if summary is not None:
-                worker.summary = summary
+                item.summary = summary
             if usage is not None:
-                mission.usage.input_tokens += usage.input_tokens - worker.usage.input_tokens
-                mission.usage.output_tokens += usage.output_tokens - worker.usage.output_tokens
-                mission.usage.cost_usd += usage.cost_usd - worker.usage.cost_usd
-                worker.usage = usage
+                mission.usage.input_tokens += usage.input_tokens - item.usage.input_tokens
+                mission.usage.output_tokens += usage.output_tokens - item.usage.output_tokens
+                mission.usage.cost_usd += usage.cost_usd - item.usage.cost_usd
+                item.usage = usage
             mission.events.append(
                 MissionEvent(
-                    type=f"worker.{status}",
-                    actor=worker.role,
-                    message=summary or f"{worker.label} is {status}.",
-                    data={"worker_id": worker.id},
+                    type=f"work_item.{status}",
+                    actor=item.role,
+                    message=summary or f"{item.label} is {status}.",
+                    data={"work_item_id": item.id},
                 )
             )
             return mission
 
         return self.store.mutate(mission_id, apply)
 
-    def configure_worker_runtime(self, mission_id: str, worker_id: str, *, model: str, provider: str) -> GtmMission:
+    def configure_work_item_runtime(
+        self,
+        mission_id: str,
+        item_id: str,
+        *,
+        model: str,
+        provider: str,
+        assigned_host: HostIdentity | None = None,
+    ) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
-            worker = next((item for item in mission.workers if item.id == worker_id), None)
-            if worker is None:
-                raise MissionNotFoundError(worker_id)
-            worker.model = model
-            worker.provider = provider
+            item = next((entry for entry in mission.work_items if entry.id == item_id), None)
+            if item is None:
+                raise MissionNotFoundError(item_id)
+            item.model = model
+            item.provider = provider
+            if assigned_host is not None:
+                item.assigned_host = assigned_host
             return mission
 
         return self.store.mutate(mission_id, apply)
 
     def prepare_mission_retry(self, mission_id: str) -> GtmMission:
         def apply(mission: GtmMission) -> GtmMission:
-            for worker in mission.workers:
-                if worker.status == "completed":
+            for item in mission.work_items:
+                if item.status == "completed":
                     continue
-                mission.usage.input_tokens -= worker.usage.input_tokens
-                mission.usage.output_tokens -= worker.usage.output_tokens
-                mission.usage.cost_usd -= worker.usage.cost_usd
-                worker.status = "queued"
-                worker.summary = None
-                worker.usage = UsageTotals()
-                worker.started_at = None
-                worker.completed_at = None
+                mission.usage.input_tokens -= item.usage.input_tokens
+                mission.usage.output_tokens -= item.usage.output_tokens
+                mission.usage.cost_usd -= item.usage.cost_usd
+                item.status = "queued"
+                item.summary = None
+                item.usage = UsageTotals()
+                item.attempt += 1
+                item.started_at = None
+                item.completed_at = None
             mission.status = "active"
             mission.events.append(
                 MissionEvent(

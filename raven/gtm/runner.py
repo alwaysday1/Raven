@@ -30,7 +30,7 @@ class RavenMissionRunner:
         self.service.set_mission_status(mission_id, "active", message="Raven started the mission execution.")
         completed = 0
         try:
-            for worker in self.service.get_mission(mission_id).workers:
+            for worker in self.service.get_mission(mission_id).work_items:
                 if worker.status == "completed":
                     completed += 1
                     continue
@@ -44,13 +44,13 @@ class RavenMissionRunner:
                     worker,
                     tools_enabled=worker_template.tools_enabled,
                 )
-                self.service.configure_worker_runtime(
+                self.service.configure_work_item_runtime(
                     mission_id,
                     worker.id,
                     model=self.agent_loop.model,
                     provider=getattr(self.agent_loop.provider, "provider_name", type(self.agent_loop.provider).__name__),
                 )
-                self.service.update_worker(mission_id, worker.id, status="running")
+                self.service.update_work_item(mission_id, worker.id, status="running")
                 mission = self.service.get_mission(mission_id)
                 attempt = self._worker_attempt(mission, worker.id)
                 text_sink: dict[str, str] = {}
@@ -150,7 +150,7 @@ class RavenMissionRunner:
                     evidence=self._evidence_refs(content, mission.artifacts),
                 )
                 self.service.add_artifact(mission_id, artifact)
-                self.service.update_worker(
+                self.service.update_work_item(
                     mission_id,
                     worker.id,
                     status="completed",
@@ -166,14 +166,14 @@ class RavenMissionRunner:
             )
         except Exception as exc:
             mission = self.service.get_mission(mission_id)
-            running = next((item for item in mission.workers if item.status == "running"), None)
+            running = next((item for item in mission.work_items if item.status == "running"), None)
             if running is not None:
-                self.service.update_worker(mission_id, running.id, status="failed", summary=str(exc))
+                self.service.update_work_item(mission_id, running.id, status="failed", summary=str(exc))
             self.service.set_mission_status(mission_id, "failed", message=f"Mission execution failed: {exc}")
 
     def _evaluate_and_evolve(self, mission_id: str, capability: str, completed: int) -> None:
         mission = self.service.get_mission(mission_id)
-        total = len(mission.workers)
+        total = len(mission.work_items)
         artifact_ratio = len(mission.artifacts) / total if total else 0.0
         completion_ratio = completed / total if total else 0.0
         quality = [self._artifact_quality(artifact) for artifact in mission.artifacts]
@@ -204,7 +204,7 @@ class RavenMissionRunner:
             verdict = metric_verdict
             score = raw_score
         findings = [
-            f"{completed} of {total} workers completed.",
+            f"{completed} of {total} work items completed.",
             f"{len(mission.artifacts)} durable artifacts were recorded.",
             f"{round(evidence_ratio * 100)}% of artifacts contain traceable evidence or explicit evidence references.",
             f"{round(action_ratio * 100)}% include concrete actions and {round(risk_ratio * 100)}% disclose risks or uncertainty.",
@@ -381,11 +381,11 @@ class RavenMissionRunner:
         return min(ceiling, tier_budget)
 
     @staticmethod
-    def _worker_attempt(mission: Any, worker_id: str) -> int:
+    def _worker_attempt(mission: Any, work_item_id: str) -> int:
         return sum(
             1
             for event in mission.events
-            if event.type == "worker.running" and event.data.get("worker_id") == worker_id
+            if event.type == "work_item.running" and event.data.get("work_item_id") == work_item_id
         )
 
     @staticmethod
