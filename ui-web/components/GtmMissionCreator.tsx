@@ -3,10 +3,10 @@
 import { ArrowLeft, Languages, LoaderCircle, Network, Play } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { useGtmLocale } from "@/lib/gtm-locale";
-import type { GtmMission } from "@/lib/rpc/types";
+import type { GtmMission, GtmPlanNode } from "@/lib/rpc/types";
 
 const DEFAULTS = {
   en: {
@@ -32,6 +32,7 @@ export function GtmMissionCreator() {
   const [objective, setObjective] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
+  const [nodes, setNodes] = useState<GtmPlanNode[]>([]);
   const router = useRouter();
   const zh = locale === "zh";
 
@@ -50,6 +51,7 @@ export function GtmMissionCreator() {
           max_tool_iterations: 5
         })
       });
+      setNodes(created.mission.plan?.nodes ?? []);
       await requestJson(`/api/gtm/missions/${created.mission.id}/run`, { method: "POST" });
       router.push("/gtm");
     } catch (requestError) {
@@ -67,7 +69,9 @@ export function GtmMissionCreator() {
       <div className="gtm-form-intro"><span><Network size={17} /> {zh ? "RAVEN 任务引擎" : "RAVEN MISSION ENGINE"}</span><h1>{zh ? "给 Raven 一个目标，获得可验证的真实交付" : "Give Raven an objective. Get verified delivery."}</h1><p>{zh ? "Raven 自动拆解目标、分配专业 Worker、执行任务、保存成果、评估质量，并为有效方法提出带证据的进化候选。" : "Raven decomposes the objective, assigns specialist workers, executes the work, preserves deliverables, evaluates quality, and proposes evidence-linked evolution candidates."}</p></div>
       <label><span>{zh ? "任务名称" : "Mission title"}</span><input onChange={(event) => setTitle(event.target.value)} value={title ?? DEFAULTS[locale].title} /></label>
       <label><span>{zh ? "目标" : "Objective"}</span><textarea onChange={(event) => setObjective(event.target.value)} rows={5} value={objective ?? DEFAULTS[locale].objective} /></label>
-      <section className="gtm-mission-preview"><span>{zh ? "本次执行团队" : "Execution team"}</span><strong>{zh ? "市场研究 · 定位策略 · 战略评审 · 营销执行 · 增长评估" : "Market research · Positioning · Strategy review · Campaign execution · Growth evaluation"}</strong><p>{zh ? "Raven 将自动拆解任务并按顺序派发给 5 个专业 Worker。" : "Raven decomposes the objective and delegates it to five specialist workers."}</p></section>
+      <section className="gtm-mission-preview"><span>{zh ? "本次执行计划" : "Execution plan"}</span>{nodes.length
+        ? nodes.map((node) => <Fragment key={node.id}><strong>{node.purpose}</strong><p>{[node.id, ...node.skill_refs.slice(0, 1)].join(" · ")}</p></Fragment>)
+        : <p>{zh ? "Raven 会根据这个目标编译执行计划，只选择目标真正需要的节点，并为每个节点绑定对应的 Skill。" : "Raven compiles the plan from this objective, selects only the nodes the objective needs, and binds a Skill to each one."}</p>}</section>
       {error && <div className="gtm-error">{error}<p>{zh ? "如果提示 AgentLoop 不可用，请先返回 Raven Web 配置模型。" : "If AgentLoop is unavailable, return to Raven Web and configure a model first."}</p></div>}
       <button className="gtm-run-button" disabled={submitting || !(title ?? DEFAULTS[locale].title).trim() || !(objective ?? DEFAULTS[locale].objective).trim()} onClick={() => void submit()} type="button">{submitting ? <LoaderCircle className="spin" size={18} /> : <Play size={18} />}{zh ? "创建并开始执行" : "Create and start"}</button>
     </section>
