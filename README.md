@@ -396,6 +396,9 @@ raven/
 ├── context_engine/     # Context assembly and Curator path
 ├── proactive_engine/   # Sentinel, scheduler, nudges, feedback
 ├── memory_engine/      # EverOS memory, local skills, SkillForge
+│   └── skills/gtm-*/   # First-party GTM Skills a Mission node executes from
+├── gtm/                # Durable Missions: recipes, plans, artifact contracts, judge
+│   └── adapters/       # Mission-scoped tool adapters (evidence-recording search)
 ├── token_wise/         # Usage tracking, cache placement, routing
 ├── tracing/            # Span capture and local tracing dashboard
 ├── evolver/            # Benchmark-driven harness self-evolution

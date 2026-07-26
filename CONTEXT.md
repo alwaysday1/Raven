@@ -200,6 +200,24 @@ skill ids, dependencies on other nodes, whether it is required, trigger terms, t
 flag, model tier, and execution mode (`agent_loop` / `subagent` / `external_host` /
 `deterministic_tool`).
 
+**Mission Plan** (`gtm/models.py`):
+The compiled, versioned execution graph for one Mission: `recipe_id`, `plan_version`,
+`objective_summary`, `required_artifact_kinds`, the selected `nodes` and their `edges`, the
+`BudgetPolicy` the run is held to, and the `approval_policy` inherited from the Recipe.
+`MissionPlanner.compile` builds it from a Recipe plus the objective, `set_mission_plan` stores it
+on the Mission, and `GtmMissionService.recompile_plan` replaces it at the next `plan_version`.
+_Avoid_: conflating with a Recipe — the Recipe is the reusable declaration, a Mission Plan is one
+Mission's resolved instance of it with a concrete Skill pinned per node.
+
+**Plan Node** (`gtm/models.py`):
+One node of a Mission Plan: the `skill_refs` chosen for it, `execution_mode`, `model_profile`,
+`tool_policy` (`none` / `read`), the `input_artifact_kinds` it consumes, the single
+`output_contract_kind` it must produce, its `RetryPolicy`, `timeout_seconds`, and the
+`selection_reason` recording why that Skill won. `plan_to_work_items` derives one Work Item per
+Plan Node; `RavenMissionRunner` executes it against the named Artifact Contract.
+_Avoid_: conflating with a Node Spec — a Node Spec lists candidate skills, a Plan Node has one
+resolved.
+
 **Raven Leader** (`gtm/runner.py`):
 The standalone Mission leader that executes Work Items through the Runtime Agent Loop.
 Codex and Claude Code are optional Host Agents that can create or take over the same Mission.
@@ -236,6 +254,16 @@ The declarative shape an Artifact of a given `kind` must satisfy: required secti
 whether evidence is required, and named deterministic validators (e.g. `campaign_day_table`,
 `review_verdict`, `source_urls`). `validate_artifact` checks a candidate Artifact against its
 Contract and returns a `ContractReport` of missing sections and failed validators.
+
+**Evidence Record** (`gtm/models.py`):
+One retrieved external source standing behind a Mission claim: `source_url`, `title`, `excerpt`,
+`retrieved_with` (the tool that fetched it), `retrieved_at`, `content_digest`, and the
+`repeatable` / `sensitive` flags. `MarketSignalSearchTool` records one per result through
+`GtmMissionService.record_evidence`, which keeps a single row per `source_url` and lets a
+full-page fetch or a longer excerpt supersede a thinner earlier hit; the Independent Judge reads
+them alongside the Artifacts.
+_Avoid_: confusing it with the screenshot store in `gtm/evidence.py`, whose `EvidenceScreenshot`
+rows are read-only local image assets for proof pages and carry none of this retrieval lineage.
 
 **Mission Activity** (`gtm/activity.py`):
 A read-only, sanitized projection of Work Item session records that exposes tool outcomes and
