@@ -139,6 +139,12 @@ class RavenMissionRunner:
                 if node is None:
                     raise RuntimeError(f"work item {item.label} has no plan node")
                 await self._execute_node(mission_id, item.id, node)
+            evaluation_item = next(
+                (item for item in self.service.get_mission(mission_id).work_items if self._is_evaluation_item(item)),
+                None,
+            )
+            if evaluation_item is not None:
+                self.service.update_work_item(mission_id, evaluation_item.id, status="running")
             evaluation = await IndependentJudge(
                 self.service,
                 self.agent_loop,

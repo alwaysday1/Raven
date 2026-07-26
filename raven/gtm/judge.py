@@ -147,8 +147,6 @@ class IndependentJudge:
             (item for item in mission.work_items if (item.plan_node_id or item.role) == _EVALUATION_NODE_ID),
             None,
         )
-        if evaluation_item is not None:
-            self.service.update_work_item(mission_id, evaluation_item.id, status="running")
         invocation = SkillInvocation(
             work_item_id=evaluation_item.id if evaluation_item is not None else _EVALUATION_NODE_ID,
             skill_id=descriptor.qualified_id,

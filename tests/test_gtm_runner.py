@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,18 @@ def _resolver(tmp_path: Path) -> SkillResolver:
         SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS),
         catalog=SKILL_CATALOG,
     )
+
+
+def _resolver_missing_judge_skill(tmp_path: Path) -> SkillResolver:
+    # A real, on-disk skill pool that genuinely lacks gtm-deliverable-judge,
+    # so resolution fails through the real SkillResolver rather than a
+    # patched internal. Every other builtin skill stays installed, so the
+    # producing nodes still resolve and run normally.
+    stripped_skills = tmp_path / "skills_without_judge"
+    shutil.copytree(_BUILTIN_SKILLS, stripped_skills)
+    shutil.rmtree(stripped_skills / "gtm-deliverable-judge")
+    registry = SkillRegistry(workspace=tmp_path / "workspace_without_judge", builtin_skills_dir=stripped_skills)
+    return SkillResolver(registry, catalog=SKILL_CATALOG)
 
 
 def _planned(
@@ -313,6 +326,23 @@ async def test_judge_failure_marks_the_evaluation_item_failed_not_queued(tmp_pat
     item = next(entry for entry in mission.work_items if entry.plan_node_id == "evaluation")
     assert item.status == "failed"
     assert "judge turn exploded" in (item.summary or "")
+
+
+async def test_judge_skill_resolution_failure_leaves_the_evaluation_item_failed_not_queued(
+    tmp_path: Path,
+) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    runner = RavenMissionRunner(service, agent_loop, resolver=_resolver_missing_judge_skill(tmp_path))
+    await runner.run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.status == "failed"
+    item = next(entry for entry in mission.work_items if entry.plan_node_id == "evaluation")
+    assert item.status == "failed"
+    assert item.status != "queued"
+    assert "gtm-deliverable-judge" in (item.summary or "")
 
 
 async def test_node_timeout_fails_the_mission_and_closes_the_invocation(tmp_path: Path) -> None:
