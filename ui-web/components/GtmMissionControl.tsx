@@ -299,10 +299,15 @@ function NodeCard({
   const latest = invocations[invocations.length - 1];
   const skillRef = latest?.skill_id ?? item.skill_refs[0] ?? copy.nodeSkillFallback;
   const version = latest?.skill_version ? `@${latest.skill_version}` : "";
-  const totals = invocations.reduce((sum, row) => ({
-    cost: sum.cost + row.token_usage.cost_usd,
-    tokens: sum.tokens + row.token_usage.input_tokens + row.token_usage.output_tokens
-  }), { cost: 0, tokens: 0 });
+  // The ledger stays the preferred source because it is the only one that stays
+  // correct across retries; demo and host-led work items are billed directly and
+  // never open an invocation, so their own usage is the only source there.
+  const totals = invocations.length
+    ? invocations.reduce((sum, row) => ({
+      cost: sum.cost + row.token_usage.cost_usd,
+      tokens: sum.tokens + row.token_usage.input_tokens + row.token_usage.output_tokens
+    }), { cost: 0, tokens: 0 })
+    : { cost: item.usage.cost_usd, tokens: item.usage.input_tokens + item.usage.output_tokens };
   const tools = latest?.tool_names ?? [];
   return <article className={`gtm-node gtm-status-${item.status}`}>
     <header>
