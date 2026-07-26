@@ -10,10 +10,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from raven.config.paths import get_workspace_path
-from raven.gtm.models import GtmMission
+from raven.gtm.models import GtmMission, WorkItem
 
 _MISSION_ID_RE = re.compile(r"^mission_[A-Za-z0-9]+$")
-_ATTEMPT_RE = re.compile(r"_attempt_(\d+)\.jsonl$")
 _WRITE_SUCCESS_RE = re.compile(r"Successfully wrote (\d+) bytes to (.+?)(?:\n|$)")
 
 
@@ -42,18 +41,22 @@ class GtmMissionActivityReader:
     def list(self, mission: GtmMission) -> list[MissionActivityEntry]:
         if not _MISSION_ID_RE.fullmatch(mission.id) or not self.sessions_dir.is_dir():
             return []
-        work_item_labels = {worker.id: worker.label for worker in mission.work_items}
+        # The runner keys each node turn on mission:<id>:node:<node>:invocation:<id>,
+        # which SessionManager folds into one filename per invocation. The node id is
+        # what survives, so a work item is found through its plan node rather than
+        # read out of the name.
+        by_node = {f"_node_{item.plan_node_id or item.role}_invocation_": item for item in mission.work_items}
         entries: list[MissionActivityEntry] = []
-        for path in sorted(self.sessions_dir.glob(f"{mission.id}_worker_*.jsonl")):
-            entries.extend(self._read_file(path, work_item_labels))
+        for path in sorted(self.sessions_dir.glob(f"{mission.id}_node_*.jsonl")):
+            item = next((value for token, value in by_node.items() if token in path.name), None)
+            if item is None:
+                continue
+            entries.extend(self._read_file(path, item))
         return sorted(entries, key=lambda item: (item.captured_at or "", item.work_item_id, item.sequence))
 
-    def _read_file(self, path: Path, work_item_labels: dict[str, str]) -> list[MissionActivityEntry]:
-        work_item_id = self._work_item_id(path.name, work_item_labels)
-        if work_item_id is None:
-            return []
-        attempt_match = _ATTEMPT_RE.search(path.name)
-        attempt = int(attempt_match.group(1)) if attempt_match else 1
+    def _read_file(self, path: Path, work_item: WorkItem) -> list[MissionActivityEntry]:
+        work_item_id = work_item.id
+        attempt = work_item.attempt
         pending: dict[str, dict[str, Any]] = {}
         entries: list[MissionActivityEntry] = []
         try:
@@ -90,7 +93,7 @@ class GtmMissionActivityReader:
                 MissionActivityEntry(
                     id=call_id or f"{path.stem}:{sequence}",
                     work_item_id=work_item_id,
-                    work_item_label=work_item_labels[work_item_id],
+                    work_item_label=work_item.label,
                     attempt=attempt,
                     sequence=sequence,
                     tool_name=tool_name,
@@ -103,10 +106,6 @@ class GtmMissionActivityReader:
                 )
             )
         return entries
-
-    @staticmethod
-    def _work_item_id(filename: str, work_item_labels: dict[str, str]) -> str | None:
-        return next((work_item_id for work_item_id in work_item_labels if f"_worker_{work_item_id}" in filename), None)
 
     @staticmethod
     def _arguments(value: Any) -> dict[str, Any]:

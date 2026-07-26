@@ -286,7 +286,7 @@ export function GtmArchitectureMissionEvidence() {
         {visibleActivity.length ? <div className="gtm-proof-activity-list">
           {visibleActivity.slice(0, 10).map((item) => <div className={`${item.status} ${item.verified ? "verified" : ""}`} key={`${item.id}-${item.sequence}`}>
             <i />
-            <div><strong>{item.tool_name}</strong><small>{item.work_item_label} · attempt {item.attempt}</small></div>
+            <div><strong>{item.tool_name}</strong><small>{item.work_item_label} · attempt {item.attempt + 1}</small></div>
             <p>{activitySummary(item)}</p>
             {item.target ? <code>{item.target}</code> : null}
             <b>{item.verified ? "VERIFIED" : item.status.toUpperCase()}</b>
