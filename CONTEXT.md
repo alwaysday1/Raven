@@ -178,7 +178,7 @@ The `channel` field on a `TurnRequest`; names the recipient — a Channel, the T
 ### Mission Organization
 
 **Mission** (`gtm/`):
-A durable objective led by Raven or an external Host Agent. It owns the Worker Runs,
+A durable objective led by Raven or an external Host Agent. It owns the Work Items,
 Artifacts, usage, Evaluations, Evolution Proposals, and Host Handoffs needed to resume the
 same organization after the original leader session ends. Go to market, AI for Science, and
 General research are Mission Templates, not separate execution systems.
@@ -188,27 +188,58 @@ _Avoid_: conflating with a Session — a Mission can outlive and move across Ses
 A reusable organization definition containing Worker roles, Task Capsules, model tiers,
 Artifact kinds, and the capability evaluated after execution.
 
+**Recipe** (`gtm/recipes.py`):
+The declarative definition of which capabilities a goal needs and which Skills can supply
+them: an ordered list of Node Specs plus an approval policy (`none` / `publish_or_spend`).
+Looked up by capability id via `get_recipe`.
+
+**Node Spec** (`gtm/recipes.py`):
+One node in a Recipe: the capability and Artifact Contract kind it must satisfy, its candidate
+skill ids, dependencies on other nodes, whether it is required, trigger terms, tools-enabled
+flag, model tier, and execution mode (`agent_loop` / `subagent` / `external_host` /
+`deterministic_tool`).
+
 **Raven Leader** (`gtm/runner.py`):
-The standalone Mission leader that executes Worker Runs through the Runtime Agent Loop.
+The standalone Mission leader that executes Work Items through the Runtime Agent Loop.
 Codex and Claude Code are optional Host Agents that can create or take over the same Mission.
 
 **Host Agent**:
 An external agent that understands the user's goal and can lead or continue a Mission, such
 as Codex or Claude Code. It is optional because Raven can operate as the Raven Leader.
 
-**Worker Run**:
-One delegated specialist execution inside a Mission. It records role, task, model tier,
-provider, status, result summary, token usage, and cost so heterogeneous delegation remains
-auditable across Host Agents.
+**Work Item** (`gtm/models.py`):
+One delegated execution unit derived from a compiled plan node inside a Mission. It carries
+`plan_node_id`, `skill_refs`, `attempt`, and `assigned_host` alongside role, task, model tier,
+provider, status, result summary, token usage, and cost, so heterogeneous delegation stays
+auditable across Host Agents and skill-invocation retries.
+Replaces the old Worker Run.
+
+**Skill Descriptor** (`gtm/skills.py`):
+The resolved, catalog-enriched identity of one Skill available to a Mission: `qualified_id`,
+`source` (local/everos/hub/external), `content_digest`, capabilities, required tools, risk
+level, and trust state, plus the skill body text injected into a Work Item's prompt.
+Produced by `SkillResolver.resolve` from the shared `SkillRegistry`.
+
+**Skill Invocation** (`gtm/models.py`):
+One recorded call from a Work Item into a Skill: the skill id and version, content digest,
+host identity, tool names, input/output Artifact ids, token usage, and outcome
+(running/success/partial/failed/cancelled). Opened and closed by
+`GtmMissionService.open_skill_invocation` / `close_skill_invocation`.
 
 **Artifact**:
-A durable, evidence-linked output produced by a Worker Run or Host Agent, such as a market
+A durable, evidence-linked output produced by a Work Item or Host Agent, such as a market
 signal report, positioning brief, advisor memo, or campaign kit.
 
+**Artifact Contract** (`gtm/contracts.py`):
+The declarative shape an Artifact of a given `kind` must satisfy: required section headings,
+whether evidence is required, and named deterministic validators (e.g. `campaign_day_table`,
+`review_verdict`, `source_urls`). `validate_artifact` checks a candidate Artifact against its
+Contract and returns a `ContractReport` of missing sections and failed validators.
+
 **Mission Activity** (`gtm/activity.py`):
-A read-only, sanitized projection of Worker session records that exposes tool outcomes and
+A read-only, sanitized projection of Work Item session records that exposes tool outcomes and
 verified local file writes without returning raw prompts, model reasoning, or tool payloads.
-It supports operational review but does not replace the authoritative Worker session record.
+It supports operational review but does not replace the authoritative Work Item session record.
 
 **Evolution Proposal**:
 A versioned capability change derived from Mission evidence. It moves through explicit
@@ -219,7 +250,7 @@ _Avoid_: conflating GTM capability evolution with the benchmark-driven Runtime E
 
 **Host Handoff**:
 The recorded transfer of Mission leadership from one Host Agent to another while preserving
-the same Workers, Artifacts, usage, Evaluations, and Evolution Proposals.
+the same Work Items, Artifacts, usage, Evaluations, and Evolution Proposals.
 
 ### Token Efficiency
 

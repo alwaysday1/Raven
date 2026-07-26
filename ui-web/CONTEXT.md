@@ -24,7 +24,7 @@ save or clear provider keys), the Skill Hub browser, or the Channel table.
 
 **Mission Control**:
 The `/gtm` Web surface for observing a Mission. It visualizes the current leader,
-heterogeneous Worker Runs, Artifact graph, token and cost totals, Evaluation results,
+heterogeneous Work Items, Artifact graph, token and cost totals, Evaluation results,
 Evolution Proposals, and Host Handoffs. `/gtm/new` creates and starts a Raven-led Mission,
 `/gtm/guide` provides bilingual operating instructions, and `/gtm/architecture` explains the
 cross-domain design in Chinese. The architecture page also reads local screenshot evidence through
