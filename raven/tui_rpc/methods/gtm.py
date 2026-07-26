@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING
 from raven.gtm.activity import GtmMissionActivityReader
 from raven.gtm.demo import GtmDemoRunner
 from raven.gtm.evidence import EvidenceNotFoundError, EvidenceValidationError, GtmEvidenceStore
-from raven.gtm.models import HostIdentity, WorkItem
-from raven.gtm.runner import AgentLoopFactory, RavenMissionRunner
+from raven.gtm.models import BudgetPolicy, HostIdentity
+from raven.gtm.planner import MissionPlanner, PlanCompilationError, plan_to_work_items
+from raven.gtm.runner import AgentLoopFactory, RavenMissionRunner, default_resolver
 from raven.gtm.service import GtmMissionService
 from raven.gtm.store import MissionNotFoundError
 from raven.gtm.templates import get_template, list_templates
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 
 _MISSION_TASKS: dict[str, asyncio.Task[None]] = {}
 _MISSION_RUN_LOCK = asyncio.Lock()
+_TEMPLATE_RECIPES = {"gtm": "gtm.launch.v1"}
 
 
 def _service() -> GtmMissionService:
@@ -116,6 +118,9 @@ async def gtm_create(params: dict, *, service: GtmMissionService | None = None) 
         template = get_template(template_id)
     except ValueError as exc:
         raise ConfigValidationError(str(exc)) from exc
+    recipe_id = _TEMPLATE_RECIPES.get(template.id)
+    if recipe_id is None:
+        raise ConfigValidationError(f"template has no recipe: {template_id}")
     mission_service = service or _service()
     worker_timeout_seconds = params.get("worker_timeout_seconds", 180)
     if (
@@ -131,6 +136,13 @@ async def gtm_create(params: dict, *, service: GtmMissionService | None = None) 
         or not 1 <= max_tool_iterations <= 20
     ):
         raise ConfigValidationError("max_tool_iterations must be an integer between 1 and 20")
+    worker_max_output_tokens = params.get("worker_max_output_tokens", 2048)
+    if (
+        isinstance(worker_max_output_tokens, bool)
+        or not isinstance(worker_max_output_tokens, int)
+        or not 256 <= worker_max_output_tokens <= 4096
+    ):
+        raise ConfigValidationError("worker_max_output_tokens must be an integer between 256 and 4096")
     mission = mission_service.create_mission(
         title=title,
         objective=objective,
@@ -143,19 +155,23 @@ async def gtm_create(params: dict, *, service: GtmMissionService | None = None) 
             "max_tool_iterations": max_tool_iterations,
         },
     )
-    for worker in template.workers:
-        mission = mission_service.add_work_item(
-            mission.id,
-            WorkItem(
-                role=worker.role,
-                label=worker.label,
-                task=worker.task,
-                model_tier=worker.model_tier,
-                model="runtime-selected",
-                provider="raven",
-                plan_node_id=worker.role,
+    try:
+        plan = MissionPlanner(default_resolver()).compile(
+            mission_id=mission.id,
+            objective=objective,
+            recipe_id=recipe_id,
+            budget=BudgetPolicy(
+                max_output_tokens=worker_max_output_tokens,
+                max_tool_iterations=max_tool_iterations,
+                max_wall_clock_seconds=worker_timeout_seconds,
             ),
+            requested_skills=params.get("skills") or None,
         )
+    except PlanCompilationError as exc:
+        raise ConfigValidationError(str(exc)) from exc
+    mission = mission_service.set_mission_plan(mission.id, plan)
+    for item in plan_to_work_items(plan):
+        mission = mission_service.add_work_item(mission.id, item)
     return {"mission": mission.model_dump(mode="json")}
 
 

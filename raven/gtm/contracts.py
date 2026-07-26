@@ -146,11 +146,38 @@ CONTRACTS: dict[str, ArtifactContract] = {
 }
 
 
+_REVIEW_VALIDATOR = "review_verdict"
+_LEGACY_REVIEW_KINDS = frozenset({"experiment_report", "evidence_evaluation", "reproducibility_report"})
+_DETERMINISTIC_LEGACY_KINDS = frozenset({"campaign_plan"})
+_STRUCTURAL_FALLBACK_KIND = "positioning_brief"
+
+
 def get_contract(kind: str) -> ArtifactContract:
     try:
         return CONTRACTS[kind]
     except KeyError as exc:
         raise ValueError(f"unknown artifact contract: {kind}") from exc
+
+
+def is_review_artifact_kind(kind: str | None) -> bool:
+    contract = CONTRACTS.get(kind or "")
+    if contract is not None:
+        return _REVIEW_VALIDATOR in contract.validator_refs
+    return kind in _LEGACY_REVIEW_KINDS
+
+
+def contract_for_artifact_kind(kind: str | None) -> ArtifactContract:
+    # Grading contract for an arbitrary recorded artifact, whose kind may predate
+    # the contract registry or come from a template that never had one. A kind is
+    # deliberately not looked up by name here: a same-named contract can carry
+    # deterministic validators that were never part of the bar this artifact was
+    # produced against, so only review kinds and the kinds listed below opt in,
+    # and everything else is graded on section structure alone.
+    if is_review_artifact_kind(kind):
+        return CONTRACTS["launch_evaluation"]
+    if kind in _DETERMINISTIC_LEGACY_KINDS:
+        return CONTRACTS[kind]
+    return CONTRACTS[_STRUCTURAL_FALLBACK_KIND]
 
 
 def validate_artifact(contract: ArtifactContract, content: str) -> ContractReport:
@@ -173,7 +200,9 @@ __all__ = [
     "VALIDATORS",
     "ArtifactContract",
     "ContractReport",
+    "contract_for_artifact_kind",
     "extract_review_verdict",
     "get_contract",
+    "is_review_artifact_kind",
     "validate_artifact",
 ]

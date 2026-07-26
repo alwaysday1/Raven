@@ -1,175 +1,352 @@
-"""Standalone Raven leader for executing durable missions."""
+"""Plan-driven mission execution: resolve a skill per node, validate, and record the invocation."""
 
 from __future__ import annotations
 
 import asyncio
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from raven.gtm.contracts import extract_review_verdict, get_contract, validate_artifact
-from raven.gtm.models import Artifact, EvaluationResult, EvolutionProposal, UsageTotals
+from raven.config.paths import get_workspace_path
+from raven.gtm.contracts import (
+    ArtifactContract,
+    ContractReport,
+    contract_for_artifact_kind,
+    extract_review_verdict,
+    get_contract,
+    is_review_artifact_kind,
+    validate_artifact,
+)
+from raven.gtm.models import (
+    Artifact,
+    EvaluationResult,
+    EvolutionProposal,
+    HostIdentity,
+    PlanNode,
+    SkillInvocation,
+    UsageTotals,
+)
+from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.service import GtmMissionService
-from raven.gtm.templates import get_template
+from raven.gtm.skills import (
+    SkillDescriptor,
+    SkillIdentityMismatchError,
+    SkillResolutionError,
+    SkillResolver,
+)
+from raven.memory_engine.skill_local.registry import SkillRegistry
 from raven.spine.message import ChatType, Source
 from raven.spine.turn import Origin, TurnRequest
 
+_URL_RE = re.compile(r"https?://[^\s<>)\]}'\"]+")
+_TIER_TOOL_BUDGET = {"fast": 5, "balanced": 4, "premium": 3, "judge": 3}
+_REPAIR_MAX_OUTPUT_TOKENS = 3072
+_REPAIR_MAX_ITERATIONS = 2
 
-_REVIEW_ARTIFACT_KINDS = {"experiment_report", "evidence_evaluation", "reproducibility_report"}
+
+def default_resolver() -> SkillResolver:
+    return SkillResolver(SkillRegistry(workspace=Path(get_workspace_path())), catalog=SKILL_CATALOG)
+
+
+def build_node_capsule(
+    *,
+    objective: str,
+    node: PlanNode,
+    descriptor: SkillDescriptor,
+    contract: ArtifactContract,
+    input_artifacts: list[Artifact],
+) -> str:
+    prior = "\n\n".join(
+        f"Artifact {artifact.id} ({artifact.kind}): {artifact.title}\n{artifact.content[:4000]}"
+        for artifact in input_artifacts
+    ) or "No prior artifacts."
+    tool_guidance = (
+        "Use Raven tools when they improve evidence quality. Prioritize primary sources and stop searching once the "
+        "evidence supports a decision."
+        if node.tool_policy == "read"
+        else "Do not call tools. Work only from the mission objective and the prior artifacts."
+    )
+    rubric = "\n".join(f"- {item}" for item in contract.acceptance_rubric) or "- None beyond the skill's own rules."
+    return (
+        f"You are executing the {node.id} node of a Raven durable Mission.\n\n"
+        f"Mission objective: {objective}\n"
+        f"Node purpose: {node.purpose}\n\n"
+        f"Follow this skill exactly. It is the authority on method and output format.\n\n"
+        f"--- SKILL {descriptor.qualified_id} ({descriptor.content_digest}) ---\n"
+        f"{descriptor.body}\n"
+        f"--- END SKILL ---\n\n"
+        f"Prior artifacts:\n{prior}\n\n"
+        f"Deliverable contract {contract.kind} requires these H2 sections in order: "
+        f"{', '.join(contract.required_sections)}.\n"
+        f"Acceptance rubric:\n{rubric}\n\n"
+        f"{tool_guidance}"
+    )
+
+
+def build_repair_capsule(
+    *,
+    objective: str,
+    node: PlanNode,
+    contract: ArtifactContract,
+    report: ContractReport,
+    draft: str,
+) -> str:
+    missing = ", ".join(report.missing_sections) or "none"
+    failed = ", ".join(report.failed_validators) or "none"
+    return (
+        f"You are repairing the {node.id} artifact for this Mission.\n\n"
+        f"Mission objective: {objective}\n"
+        f"Node purpose: {node.purpose}\n\n"
+        f"Incomplete draft:\n{draft[:5000]}\n\n"
+        f"Missing required sections: {missing}.\n"
+        f"Failed deterministic validators: {failed}.\n\n"
+        f"Rewrite the complete artifact using only the draft and the mission objective. Do not call tools and do not "
+        f"add new factual claims. Return exactly these H2 sections in order: {', '.join(contract.required_sections)}. "
+        "Keep every source URL already present in the draft, mark unsupported claims as assumptions, and never claim "
+        "an external action was executed. Return only the artifact and finish every section."
+    )
 
 
 class RavenMissionRunner:
-    def __init__(self, service: GtmMissionService, agent_loop: Any) -> None:
+    def __init__(
+        self,
+        service: GtmMissionService,
+        agent_loop: Any,
+        *,
+        resolver: SkillResolver | None = None,
+    ) -> None:
         self.service = service
         self.agent_loop = agent_loop
+        self.resolver = resolver or default_resolver()
 
     async def run(self, mission_id: str) -> None:
         mission = self.service.get_mission(mission_id)
-        template = get_template(str(mission.metadata.get("template_id", "gtm")))
-        worker_timeout_seconds = self._worker_timeout_seconds(mission)
+        if mission.plan is None:
+            self.service.set_mission_status(
+                mission_id,
+                "failed",
+                message="Mission has no compiled plan; compile the plan before running.",
+            )
+            return
         self.service.set_mission_status(mission_id, "active", message="Raven started the mission execution.")
+        nodes = {node.id: node for node in mission.plan.nodes}
         completed = 0
         try:
-            for worker in self.service.get_mission(mission_id).work_items:
-                if worker.status == "completed":
+            for item in self.service.get_mission(mission_id).work_items:
+                if item.status == "completed":
                     completed += 1
                     continue
-                worker_template = next(item for item in template.workers if item.role == worker.role)
-                worker_max_output_tokens = self._worker_output_budget(
-                    mission,
-                    worker_template.artifact_kind,
-                )
-                max_tool_iterations = self._worker_iteration_budget(
-                    mission,
-                    worker,
-                    tools_enabled=worker_template.tools_enabled,
-                )
-                self.service.configure_work_item_runtime(
-                    mission_id,
-                    worker.id,
-                    model=self.agent_loop.model,
-                    provider=getattr(self.agent_loop.provider, "provider_name", type(self.agent_loop.provider).__name__),
-                )
-                self.service.update_work_item(mission_id, worker.id, status="running")
-                mission = self.service.get_mission(mission_id)
-                attempt = self._worker_attempt(mission, worker.id)
-                text_sink: dict[str, str] = {}
-                usage_sink: dict[str, Any] = {}
-                try:
-                    async with asyncio.timeout(worker_timeout_seconds):
-                        await self.agent_loop.run_turn(
-                            TurnRequest(
-                                origin=Origin.SUBAGENT,
-                                source=Source(
-                                    channel="mission",
-                                    chat_id=mission.id,
-                                    sender_id=worker.role,
-                                    chat_type=ChatType.DM,
-                                ),
-                                text=self._task_capsule(
-                                    mission,
-                                    worker.task,
-                                    worker.label,
-                                    max_tool_iterations=max_tool_iterations,
-                                    tools_enabled=worker_template.tools_enabled,
-                                    artifact_kind=worker_template.artifact_kind,
-                                ),
-                                conversation=f"mission:{mission.id}:worker:{worker.id}:attempt:{attempt}",
-                            ),
-                            self._discard_event,
-                            self._empty_drain,
-                            stream=True,
-                            usage_sink=usage_sink,
-                            text_sink=text_sink,
-                            max_iterations=max_tool_iterations,
-                            tools_enabled=worker_template.tools_enabled,
-                            max_output_tokens=worker_max_output_tokens,
-                            reasoning_effort=None if worker_template.tools_enabled else "none",
-                        )
-                except TimeoutError as exc:
-                    raise RuntimeError(
-                        f"{worker.label} exceeded the {worker_timeout_seconds}-second execution limit"
-                    ) from exc
-                content = text_sink.get("text", "").strip()
-                if not content:
-                    raise RuntimeError(f"{worker.label} returned no artifact content")
-                if not self._artifact_is_complete(content, worker_template.artifact_kind):
-                    repair_text_sink: dict[str, str] = {}
-                    repair_usage_sink: dict[str, Any] = {}
-                    try:
-                        async with asyncio.timeout(worker_timeout_seconds):
-                            await self.agent_loop.run_turn(
-                                TurnRequest(
-                                    origin=Origin.SUBAGENT,
-                                    source=Source(
-                                        channel="mission",
-                                        chat_id=mission.id,
-                                        sender_id=worker.role,
-                                        chat_type=ChatType.DM,
-                                    ),
-                                    text=self._repair_capsule(
-                                        mission,
-                                        worker.task,
-                                        worker.label,
-                                        content,
-                                        artifact_kind=worker_template.artifact_kind,
-                                    ),
-                                    conversation=(
-                                        f"mission:{mission.id}:worker:{worker.id}:attempt:{attempt}:repair"
-                                    ),
-                                ),
-                                self._discard_event,
-                                self._empty_drain,
-                                stream=True,
-                                usage_sink=repair_usage_sink,
-                                text_sink=repair_text_sink,
-                                max_iterations=2,
-                                tools_enabled=False,
-                                max_output_tokens=min(worker_max_output_tokens, 3072),
-                                reasoning_effort="none",
-                            )
-                    except TimeoutError as exc:
-                        raise RuntimeError(
-                            f"{worker.label} artifact repair exceeded the {worker_timeout_seconds}-second execution limit"
-                        ) from exc
-                    content = repair_text_sink.get("text", "").strip()
-                    if not content or not self._artifact_is_complete(content, worker_template.artifact_kind):
-                        raise RuntimeError(f"{worker.label} returned an incomplete artifact after repair")
-                    self._merge_usage(usage_sink, repair_usage_sink)
-                usage = UsageTotals(
-                    input_tokens=int(usage_sink.get("prompt_tokens", 0) or 0),
-                    output_tokens=int(usage_sink.get("completion_tokens", 0) or 0),
-                    cost_usd=float(usage_sink.get("cost_usd", 0.0) or 0.0),
-                )
-                artifact = Artifact(
-                    kind=worker_template.artifact_kind,
-                    title=worker_template.artifact_title,
-                    summary=self._summary(content),
-                    content=content,
-                    producer_worker_id=worker.id,
-                    evidence=self._evidence_refs(content, mission.artifacts),
-                )
-                self.service.add_artifact(mission_id, artifact)
-                self.service.update_work_item(
-                    mission_id,
-                    worker.id,
-                    status="completed",
-                    summary=artifact.summary,
-                    usage=usage,
-                )
+                node = nodes.get(item.plan_node_id or item.role)
+                if node is None:
+                    raise RuntimeError(f"work item {item.label} has no plan node")
+                await self._execute_node(mission_id, item.id, node)
                 completed += 1
-            self._evaluate_and_evolve(mission_id, template.capability, completed)
+            self._evaluate_and_evolve(mission_id, mission.plan.recipe_id, completed)
             self.service.set_mission_status(
                 mission_id,
                 "completed",
                 message="Raven completed the mission and preserved every deliverable.",
             )
         except Exception as exc:
-            mission = self.service.get_mission(mission_id)
-            running = next((item for item in mission.work_items if item.status == "running"), None)
-            if running is not None:
-                self.service.update_work_item(mission_id, running.id, status="failed", summary=str(exc))
-            self.service.set_mission_status(mission_id, "failed", message=f"Mission execution failed: {exc}")
+            self._fail(mission_id, exc)
+
+    async def _execute_node(self, mission_id: str, work_item_id: str, node: PlanNode) -> None:
+        mission = self.service.get_mission(mission_id)
+        item = next(entry for entry in mission.work_items if entry.id == work_item_id)
+        descriptor = self._resolve_node_skill(node)
+        contract = get_contract(node.output_contract_kind)
+        host = HostIdentity(platform="raven", label="Raven Agent Loop")
+        provider = getattr(
+            self.agent_loop.provider,
+            "provider_name",
+            type(self.agent_loop.provider).__name__,
+        )
+        self.service.configure_work_item_runtime(
+            mission_id,
+            item.id,
+            model=self.agent_loop.model,
+            provider=provider,
+            assigned_host=host,
+        )
+        self.service.update_work_item(mission_id, item.id, status="running")
+        invocation = SkillInvocation(
+            work_item_id=item.id,
+            skill_id=descriptor.qualified_id,
+            skill_version=descriptor.version,
+            content_digest=descriptor.content_digest,
+            host=host,
+            model=self.agent_loop.model,
+            provider=provider,
+            tool_names=list(descriptor.required_tools) if node.tool_policy == "read" else [],
+            input_artifact_ids=[
+                artifact.id for artifact in mission.artifacts if artifact.kind in node.input_artifact_kinds
+            ],
+        )
+        self.service.open_skill_invocation(mission_id, invocation)
+        try:
+            content, usage = await self._produce_artifact(mission_id, node, descriptor, contract, invocation)
+        except Exception as exc:
+            self.service.close_skill_invocation(mission_id, invocation.id, outcome="failed")
+            self.service.update_work_item(mission_id, item.id, status="failed", summary=str(exc))
+            raise
+        artifact = Artifact(
+            kind=contract.kind,
+            title=contract.title,
+            summary=self._summary(content),
+            content=content,
+            producer_worker_id=item.id,
+            producer_invocation_id=invocation.id,
+            evidence=self._evidence_refs(content, invocation.input_artifact_ids),
+        )
+        self.service.add_artifact(mission_id, artifact)
+        self.service.close_skill_invocation(
+            mission_id,
+            invocation.id,
+            outcome="success",
+            token_usage=usage,
+            output_artifact_ids=[artifact.id],
+        )
+        self.service.update_work_item(
+            mission_id,
+            item.id,
+            status="completed",
+            summary=artifact.summary,
+            usage=usage,
+        )
+
+    async def _produce_artifact(
+        self,
+        mission_id: str,
+        node: PlanNode,
+        descriptor: SkillDescriptor,
+        contract: ArtifactContract,
+        invocation: SkillInvocation,
+    ) -> tuple[str, UsageTotals]:
+        mission = self.service.get_mission(mission_id)
+        budget = mission.plan.budget if mission.plan is not None else None
+        max_output_tokens = budget.max_output_tokens if budget is not None else 2048
+        max_iterations = self._iteration_budget(node, budget)
+        usage_sink: dict[str, Any] = {}
+        text_sink: dict[str, str] = {}
+        await self._run_turn(
+            mission_id=mission_id,
+            node=node,
+            conversation=f"mission:{mission_id}:node:{node.id}:invocation:{invocation.id}",
+            text=build_node_capsule(
+                objective=mission.objective,
+                node=node,
+                descriptor=descriptor,
+                contract=contract,
+                input_artifacts=[
+                    artifact for artifact in mission.artifacts if artifact.id in invocation.input_artifact_ids
+                ],
+            ),
+            usage_sink=usage_sink,
+            text_sink=text_sink,
+            max_iterations=max_iterations,
+            tools_enabled=node.tool_policy == "read",
+            max_output_tokens=max_output_tokens,
+            timeout_seconds=node.timeout_seconds,
+        )
+        content = text_sink.get("text", "").strip()
+        if not content:
+            raise RuntimeError(f"{node.id} returned no artifact content")
+        report = validate_artifact(contract, content)
+        if not report.ok:
+            repair_usage: dict[str, Any] = {}
+            repair_text: dict[str, str] = {}
+            await self._run_turn(
+                mission_id=mission_id,
+                node=node,
+                conversation=f"mission:{mission_id}:node:{node.id}:invocation:{invocation.id}:repair",
+                text=build_repair_capsule(
+                    objective=mission.objective,
+                    node=node,
+                    contract=contract,
+                    report=report,
+                    draft=content,
+                ),
+                usage_sink=repair_usage,
+                text_sink=repair_text,
+                max_iterations=_REPAIR_MAX_ITERATIONS,
+                tools_enabled=False,
+                max_output_tokens=min(max_output_tokens, _REPAIR_MAX_OUTPUT_TOKENS),
+                timeout_seconds=node.timeout_seconds,
+            )
+            repaired = repair_text.get("text", "").strip()
+            if not repaired or not validate_artifact(contract, repaired).ok:
+                raise RuntimeError(f"{node.id} returned an artifact that fails contract {contract.kind}")
+            content = repaired
+            self._merge_usage(usage_sink, repair_usage)
+        return content, UsageTotals(
+            input_tokens=int(usage_sink.get("prompt_tokens", 0) or 0),
+            output_tokens=int(usage_sink.get("completion_tokens", 0) or 0),
+            cost_usd=float(usage_sink.get("cost_usd", 0.0) or 0.0),
+        )
+
+    async def _run_turn(
+        self,
+        *,
+        mission_id: str,
+        node: PlanNode,
+        conversation: str,
+        text: str,
+        usage_sink: dict[str, Any],
+        text_sink: dict[str, str],
+        max_iterations: int,
+        tools_enabled: bool,
+        max_output_tokens: int,
+        timeout_seconds: int,
+    ) -> None:
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                await self.agent_loop.run_turn(
+                    TurnRequest(
+                        origin=Origin.SUBAGENT,
+                        source=Source(
+                            channel="mission",
+                            chat_id=mission_id,
+                            sender_id=node.id,
+                            chat_type=ChatType.DM,
+                        ),
+                        text=text,
+                        conversation=conversation,
+                    ),
+                    self._discard_event,
+                    self._empty_drain,
+                    stream=True,
+                    usage_sink=usage_sink,
+                    text_sink=text_sink,
+                    max_iterations=max_iterations,
+                    tools_enabled=tools_enabled,
+                    max_output_tokens=max_output_tokens,
+                    reasoning_effort=None if tools_enabled else "none",
+                )
+        except TimeoutError as exc:
+            raise RuntimeError(f"{node.id} exceeded the {timeout_seconds}-second execution limit") from exc
+
+    def _resolve_node_skill(self, node: PlanNode) -> SkillDescriptor:
+        for qualified_id in node.skill_refs:
+            try:
+                descriptor = self.resolver.resolve(qualified_id.split("/", 1)[-1])
+            # An identity mismatch means the on-disk skill was renamed after the
+            # plan pinned it, which is a provenance failure rather than a missing
+            # candidate to fall past.
+            except SkillIdentityMismatchError:
+                raise
+            except SkillResolutionError:
+                continue
+            if descriptor.qualified_id == qualified_id:
+                return descriptor
+        raise RuntimeError(f"node {node.id} has no resolvable skill among {node.skill_refs}")
+
+    def _fail(self, mission_id: str, exc: Exception) -> None:
+        mission = self.service.get_mission(mission_id)
+        running = next((item for item in mission.work_items if item.status == "running"), None)
+        if running is not None:
+            self.service.update_work_item(mission_id, running.id, status="failed", summary=str(exc))
+        self.service.set_mission_status(mission_id, "failed", message=f"Mission execution failed: {exc}")
 
     def _evaluate_and_evolve(self, mission_id: str, capability: str, completed: int) -> None:
         mission = self.service.get_mission(mission_id)
@@ -248,145 +425,11 @@ class RavenMissionRunner:
         self.service.propose_evolution(mission_id, proposal)
 
     @staticmethod
-    def _task_capsule(
-        mission: Any,
-        task: str,
-        label: str,
-        *,
-        max_tool_iterations: int,
-        tools_enabled: bool,
-        artifact_kind: str,
-    ) -> str:
-        prior = "\n\n".join(
-            f"Artifact {artifact.id}: {artifact.title}\n{artifact.content[:4000]}" for artifact in mission.artifacts
-        ) or "No prior artifacts."
-        execution_guidance = (
-            "Use Raven tools when they improve evidence quality. "
-            f"You have at most {max_tool_iterations} model-tool rounds. Prioritize primary sources, avoid repeating failed searches, "
-            "and synthesize immediately once enough evidence exists. If web_search is unavailable, do not replace it with repeated "
-            "search-engine page fetches."
-            if tools_enabled
-            else "Do not call tools or repeat external research. Work only from the mission objective and prior artifacts, then produce one direct synthesis."
-        )
-        review_guidance = (
-            "The first Findings bullet must start with exactly `Verdict: pass.`, `Verdict: improve.`, or `Verdict: fail.` and must judge whether the Mission objective is actually delivered, not merely whether the artifact format is complete. "
-            if artifact_kind in _REVIEW_ARTIFACT_KINDS
-            else ""
-        )
-        campaign_guidance = (
-            "Under Recommended actions, include a compact 14-row Markdown table with Day, Owner, Channel, Deliverable, CTA, and Success metric columns. After the table, use no more than four bullets to cover the PR/KOL and B2B outreach sequence, SEO/GEO experiment, CRO experiment, milestones, and stop criteria. Produce the actual plan now and never defer a requested deliverable to another task. "
-            if artifact_kind == "campaign_plan"
-            else ""
-        )
-        length_guidance = (
-            "Stay under 2200 Chinese characters or 1200 English words. "
-            if artifact_kind == "campaign_plan"
-            else "Stay under 900 Chinese characters or 500 English words. "
-        )
-        return (
-            f"You are the {label} in a Raven durable Mission.\n\n"
-            f"Mission objective: {mission.objective}\n"
-            f"Your task: {task}\n\n"
-            f"Prior evidence:\n{prior}\n\n"
-            "Produce one self-contained Markdown artifact, not a conversational reply. "
-            "Use exactly these five H2 headings in this order: Findings, Evidence and assumptions, Recommended actions, Risks and uncertainty, and Next steps. "
-            "Do not add a title heading. Limit Findings to 2 bullets, Evidence and assumptions to 3 bullets, Recommended actions to 5 bullets, Risks and uncertainty to 3 bullets, and Next steps to 3 bullets. Keep every bullet to one sentence. "
-            "Cite complete source URLs for factual claims. If a claim cannot be sourced, label it as an assumption. "
-            "Do not claim that an action was executed unless a tool result proves it. "
-            "Complete all five required sections before adding detail and never stop mid-sentence. "
-            f"{length_guidance}"
-            f"{review_guidance}"
-            f"{campaign_guidance}"
-            f"{execution_guidance}"
-        )
-
-    @staticmethod
-    def _repair_capsule(
-        mission: Any,
-        task: str,
-        label: str,
-        draft: str,
-        *,
-        artifact_kind: str,
-    ) -> str:
-        review_guidance = (
-            "The first Findings bullet must start with exactly `Verdict: pass.`, `Verdict: improve.`, or `Verdict: fail.` based on whether the Mission objective is actually delivered. "
-            if artifact_kind in _REVIEW_ARTIFACT_KINDS
-            else ""
-        )
-        campaign_guidance = (
-            "Under Recommended actions, create the requested compact 14-row Day/Owner/Channel/Deliverable/CTA/Success metric table and concise PR/KOL, B2B, SEO/GEO, CRO, milestone, and stop-criteria actions now. Recommended actions may be derived from the Mission objective, but do not invent factual claims. Never defer these deliverables to another task. "
-            if artifact_kind == "campaign_plan"
-            else ""
-        )
-        format_guidance = (
-            "Use at most 2 bullets outside the 14-row table in each section and keep every bullet to one sentence. Return only the artifact, finish every section, and stay under 2200 Chinese characters or 1200 English words."
-            if artifact_kind == "campaign_plan"
-            else "Use at most 2 bullets per section and one sentence per bullet. Return only the artifact, finish every section, and stay under 600 Chinese characters or 350 English words."
-        )
-        return (
-            f"You are repairing the {label} artifact for this Mission.\n\n"
-            f"Mission objective: {mission.objective}\n"
-            f"Worker task: {task}\n\n"
-            f"Incomplete draft:\n{draft[:5000]}\n\n"
-            "Rewrite the complete artifact using only the draft and Mission objective. Do not call tools or add new factual claims. "
-            "Return exactly five H2 sections in this order: Findings, Evidence and assumptions, Recommended actions, Risks and uncertainty, and Next steps. "
-            f"{review_guidance}"
-            f"{campaign_guidance}"
-            "Keep complete source URLs already present in the draft, mark unsupported claims as assumptions, and never claim an external action was executed. "
-            f"{format_guidance}"
-        )
-
-    @staticmethod
-    def _worker_timeout_seconds(mission: Any) -> int:
-        value = mission.metadata.get("worker_timeout_seconds", 180)
-        if isinstance(value, bool) or not isinstance(value, int):
-            return 180
-        return min(max(value, 10), 900)
-
-    @staticmethod
-    def _max_tool_iterations(mission: Any) -> int:
-        value = mission.metadata.get("max_tool_iterations", 5)
-        if isinstance(value, bool) or not isinstance(value, int):
-            return 5
-        return min(max(value, 1), 20)
-
-    @staticmethod
-    def _worker_max_output_tokens(mission: Any) -> int:
-        value = mission.metadata.get("worker_max_output_tokens", 2048)
-        if isinstance(value, bool) or not isinstance(value, int):
-            return 2048
-        return min(max(value, 256), 4096)
-
-    @classmethod
-    def _worker_output_budget(cls, mission: Any, artifact_kind: str) -> int:
-        base = cls._worker_max_output_tokens(mission)
-        if artifact_kind == "campaign_plan":
-            return max(base, 4096)
-        if artifact_kind in _REVIEW_ARTIFACT_KINDS:
-            return max(base, 3072)
-        return base
-
-    @classmethod
-    def _worker_iteration_budget(cls, mission: Any, worker: Any, *, tools_enabled: bool) -> int:
-        if not tools_enabled:
+    def _iteration_budget(node: PlanNode, budget: Any) -> int:
+        if node.tool_policy != "read":
             return 1
-        ceiling = cls._max_tool_iterations(mission)
-        tier_budget = {
-            "fast": 5,
-            "balanced": 4,
-            "premium": 3,
-            "judge": 3,
-        }.get(worker.model_tier, 3)
-        return min(ceiling, tier_budget)
-
-    @staticmethod
-    def _worker_attempt(mission: Any, work_item_id: str) -> int:
-        return sum(
-            1
-            for event in mission.events
-            if event.type == "work_item.running" and event.data.get("work_item_id") == work_item_id
-        )
+        ceiling = getattr(budget, "max_tool_iterations", 5)
+        return min(ceiling, _TIER_TOOL_BUDGET.get(node.model_profile or "balanced", 3))
 
     @staticmethod
     def _merge_usage(target: dict[str, Any], addition: dict[str, Any]) -> None:
@@ -394,9 +437,9 @@ class RavenMissionRunner:
             target[key] = (target.get(key, 0) or 0) + (addition.get(key, 0) or 0)
 
     @staticmethod
-    def _evidence_refs(content: str, prior_artifacts: list[Artifact]) -> list[str]:
-        refs = [artifact.id for artifact in prior_artifacts[-3:]]
-        refs.extend(url.rstrip(".,;:!?") for url in re.findall(r"https?://[^\s<>)\]}'\"]+", content))
+    def _evidence_refs(content: str, input_artifact_ids: list[str]) -> list[str]:
+        refs = list(input_artifact_ids)
+        refs.extend(url.rstrip(".,;:!?") for url in _URL_RE.findall(content))
         return list(dict.fromkeys(refs))
 
     @classmethod
@@ -419,15 +462,9 @@ class RavenMissionRunner:
             "structure": cls._artifact_is_complete(artifact.content, artifact.kind),
         }
 
-    @classmethod
-    def _artifact_is_complete(cls, content: str, artifact_kind: str | None = None) -> bool:
-        if artifact_kind in _REVIEW_ARTIFACT_KINDS:
-            contract = get_contract("launch_evaluation")
-        elif artifact_kind == "campaign_plan":
-            contract = get_contract("campaign_plan")
-        else:
-            contract = get_contract("positioning_brief")
-        return validate_artifact(contract, content).ok
+    @staticmethod
+    def _artifact_is_complete(content: str, artifact_kind: str | None = None) -> bool:
+        return validate_artifact(contract_for_artifact_kind(artifact_kind), content).ok
 
     @staticmethod
     def _contains_any(content: str, terms: tuple[str, ...]) -> bool:
@@ -439,23 +476,15 @@ class RavenMissionRunner:
             return 0.0
         return sum(1 for item in metrics if item[key]) / len(metrics)
 
-    @classmethod
-    def _independent_review_verdict(cls, mission: Any) -> str | None:
+    @staticmethod
+    def _independent_review_verdict(mission: Any) -> str | None:
         review = next(
-            (
-                artifact
-                for artifact in reversed(mission.artifacts)
-                if artifact.kind in _REVIEW_ARTIFACT_KINDS
-            ),
+            (artifact for artifact in reversed(mission.artifacts) if is_review_artifact_kind(artifact.kind)),
             None,
         )
         if review is None:
             return None
-        return cls._extract_review_verdict(review.content)
-
-    @classmethod
-    def _extract_review_verdict(cls, content: str) -> str | None:
-        return extract_review_verdict(content)
+        return extract_review_verdict(review.content)
 
     @staticmethod
     def _summary(content: str) -> str:
@@ -485,4 +514,10 @@ class RavenMissionRunner:
 AgentLoopFactory = Callable[[], Any]
 
 
-__all__ = ["AgentLoopFactory", "RavenMissionRunner"]
+__all__ = [
+    "AgentLoopFactory",
+    "RavenMissionRunner",
+    "build_node_capsule",
+    "build_repair_capsule",
+    "default_resolver",
+]

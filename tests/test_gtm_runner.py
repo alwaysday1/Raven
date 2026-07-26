@@ -1,12 +1,53 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
-from raven.gtm.models import Artifact
+import pytest
+
+from raven.gtm.models import Artifact, BudgetPolicy, HostIdentity
+from raven.gtm.planner import MissionPlanner, plan_to_work_items
+from raven.gtm.recipes import SKILL_CATALOG
 from raven.gtm.runner import RavenMissionRunner
 from raven.gtm.service import GtmMissionService
+from raven.gtm.skills import SkillResolver
 from raven.gtm.store import GtmMissionStore
+from raven.memory_engine.skill_local.registry import SkillRegistry
+from raven.tui_rpc.errors import ConfigValidationError
 from raven.tui_rpc.methods.gtm import gtm_create
+
+_BUILTIN_SKILLS = Path("raven/memory_engine/skills")
+_FULL_LAUNCH = "Promote Raven with an executable 14-day content, SEO, PR, and outbound launch plan."
+
+
+def _resolver(tmp_path: Path) -> SkillResolver:
+    return SkillResolver(
+        SkillRegistry(workspace=tmp_path, builtin_skills_dir=_BUILTIN_SKILLS),
+        catalog=SKILL_CATALOG,
+    )
+
+
+def _planned(
+    tmp_path: Path,
+    objective: str = _FULL_LAUNCH,
+    budget: BudgetPolicy | None = None,
+) -> tuple[GtmMissionService, str]:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+    mission = service.create_mission(
+        title="Promote Raven",
+        objective=objective,
+        brand="Raven",
+        leader=HostIdentity(platform="raven", label="Raven"),
+    )
+    plan = MissionPlanner(_resolver(tmp_path)).compile(
+        mission_id=mission.id,
+        objective=objective,
+        budget=budget,
+    )
+    service.set_mission_plan(mission.id, plan)
+    for item in plan_to_work_items(plan):
+        service.add_work_item(mission.id, item)
+    return service, mission.id
 
 
 class _Provider:
@@ -54,7 +95,7 @@ class _AgentLoop:
             )
             recommended_actions = (
                 "Launch the measured experiment."
-                if req.source.sender_id != "campaign_operator"
+                if req.source.sender_id != "campaign"
                 else (
                     "| Day | Owner | Channel | Deliverable | CTA | Success metric |\n"
                     "| --- | --- | --- | --- | --- | --- |\n"
@@ -74,7 +115,7 @@ class _AgentLoop:
 
 class _RepairingAgentLoop(_AgentLoop):
     async def run_turn(self, req, emit, drain, **kwargs):
-        if req.source.sender_id == "campaign_operator" and not req.conversation.endswith(":repair"):
+        if req.source.sender_id == "campaign" and not req.conversation.endswith(":repair"):
             kwargs["text_sink"]["text"] = "## Findings\nIncomplete draft."
             kwargs["usage_sink"].update({"prompt_tokens": 10, "completion_tokens": 5, "cost_usd": 0.001})
             self.conversations.append(req.conversation)
@@ -85,99 +126,106 @@ class _RepairingAgentLoop(_AgentLoop):
 class _FailingReviewAgentLoop(_AgentLoop):
     async def run_turn(self, req, emit, drain, **kwargs):
         await super().run_turn(req, emit, drain, **kwargs)
-        if req.source.sender_id == "growth_evaluator":
+        if req.source.sender_id == "evaluation":
             kwargs["text_sink"]["text"] = kwargs["text_sink"]["text"].replace(
                 "Evidence-backed result. Evaluation verdict: pass.",
                 "Verdict: fail. The Mission objective is not fully delivered.",
             )
 
 
-async def test_standalone_runner_delivers_artifacts_and_proposes_candidate(tmp_path: Path) -> None:
-    agent_loop = _AgentLoop()
+class _StallingAgentLoop(_AgentLoop):
+    async def run_turn(self, req, emit, drain, **kwargs):
+        del req, emit, drain, kwargs
+        await asyncio.sleep(30)
+
+
+class _FlakyPositioningAgentLoop(_AgentLoop):
+    def __init__(self) -> None:
+        self.failed_once = False
+
+    async def run_turn(self, req, emit, drain, **kwargs):
+        if req.source.sender_id == "positioning" and not self.failed_once:
+            self.failed_once = True
+            kwargs["text_sink"]["text"] = ""
+            return
+        await super().run_turn(req, emit, drain, **kwargs)
+
+
+def _fresh(agent_loop: _AgentLoop) -> _AgentLoop:
     agent_loop.iteration_budgets = []
     agent_loop.tool_modes = []
     agent_loop.output_budgets = []
     agent_loop.stream_modes = []
     agent_loop.conversations = []
     agent_loop.reasoning_efforts = []
-    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
-    created = await gtm_create(
-        {
-            "title": "Promote Raven",
-            "objective": "Create an evidence-based launch plan.",
-            "template_id": "gtm",
-        },
-        service=service,
-    )
+    return agent_loop
 
-    await RavenMissionRunner(service, agent_loop).run(created["mission"]["id"])
 
-    mission = service.get_mission(created["mission"]["id"])
+async def test_standalone_runner_delivers_artifacts_and_proposes_candidate(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
     assert mission.status == "completed"
     assert mission.leader.platform == "raven"
-    assert len(mission.work_items) == 5
-    assert all(worker.status == "completed" for worker in mission.work_items)
-    assert all(worker.model == "test-model" for worker in mission.work_items)
-    assert all(worker.provider == "openrouter" for worker in mission.work_items)
-    assert len(mission.artifacts) == 5
-    assert mission.usage.input_tokens == 500
+    assert len(mission.work_items) == 6
+    assert all(item.status == "completed" for item in mission.work_items)
+    assert all(item.model == "test-model" for item in mission.work_items)
+    assert all(item.provider == "openrouter" for item in mission.work_items)
+    assert len(mission.artifacts) == 6
+    assert mission.usage.input_tokens == 600
     assert mission.evaluations[-1].verdict == "pass"
     assert mission.evaluations[-1].evaluator == "raven_independent_quality_gate"
     assert mission.evolutions[-1].status == "proposed"
     assert mission.capabilities == {}
     assert all("https://example.test/evidence" in artifact.evidence for artifact in mission.artifacts)
-    assert agent_loop.iteration_budgets == [5, 1, 1, 1, 1]
-    assert agent_loop.tool_modes == [True, False, False, False, False]
-    assert agent_loop.output_budgets == [2048, 2048, 2048, 4096, 3072]
-    assert agent_loop.stream_modes == [True, True, True, True, True]
-    assert agent_loop.reasoning_efforts == [None, "none", "none", "none", "none"]
-    assert all(conversation.endswith(":attempt:1") for conversation in agent_loop.conversations)
+    assert agent_loop.iteration_budgets == [5, 1, 1, 1, 1, 1]
+    assert agent_loop.tool_modes == [True, False, False, False, False, False]
+    assert agent_loop.output_budgets == [2048, 2048, 2048, 2048, 2048, 2048]
+    assert agent_loop.stream_modes == [True, True, True, True, True, True]
+    assert agent_loop.reasoning_efforts == [None, "none", "none", "none", "none", "none"]
+    assert all(":invocation:" in conversation for conversation in agent_loop.conversations)
+
+
+async def test_tools_are_enabled_only_for_read_policy_nodes(tmp_path: Path) -> None:
+    agent_loop = _fresh(_AgentLoop())
+    service, mission_id = _planned(tmp_path)
+
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    plan = service.get_mission(mission_id).plan
+    assert plan is not None
+    assert agent_loop.tool_modes == [node.tool_policy == "read" for node in plan.nodes]
+    assert [node.model_profile for node in plan.nodes][0] == "fast"
 
 
 async def test_runner_repairs_incomplete_artifact_before_recording(tmp_path: Path) -> None:
-    agent_loop = _RepairingAgentLoop()
-    agent_loop.iteration_budgets = []
-    agent_loop.tool_modes = []
-    agent_loop.output_budgets = []
-    agent_loop.stream_modes = []
-    agent_loop.conversations = []
-    agent_loop.reasoning_efforts = []
-    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
-    created = await gtm_create(
-        {
-            "title": "Promote Raven",
-            "objective": "Create an evidence-based launch plan.",
-            "template_id": "gtm",
-        },
-        service=service,
-    )
+    agent_loop = _fresh(_RepairingAgentLoop())
+    service, mission_id = _planned(tmp_path, budget=BudgetPolicy(max_output_tokens=4096))
 
-    await RavenMissionRunner(service, agent_loop).run(created["mission"]["id"])
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
 
-    mission = service.get_mission(created["mission"]["id"])
+    mission = service.get_mission(mission_id)
     campaign = next(artifact for artifact in mission.artifacts if artifact.kind == "campaign_plan")
+    invocation = next(row for row in mission.skill_invocations if row.id == campaign.producer_invocation_id)
     assert mission.status == "completed"
-    assert RavenMissionRunner._artifact_is_complete(campaign.content)
-    assert any(conversation.endswith(":attempt:1:repair") for conversation in agent_loop.conversations)
+    assert RavenMissionRunner._artifact_is_complete(campaign.content, campaign.kind)
+    assert any(
+        conversation.endswith(f":invocation:{invocation.id}:repair") for conversation in agent_loop.conversations
+    )
     assert agent_loop.output_budgets[4] == 3072
     assert agent_loop.reasoning_efforts[4] == "none"
 
 
 async def test_runner_does_not_propose_evolution_after_failed_review(tmp_path: Path) -> None:
-    agent_loop = _FailingReviewAgentLoop()
-    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
-    created = await gtm_create(
-        {
-            "title": "Promote Raven",
-            "objective": "Create an evidence-based launch plan.",
-            "template_id": "gtm",
-        },
-        service=service,
-    )
+    agent_loop = _fresh(_FailingReviewAgentLoop())
+    service, mission_id = _planned(tmp_path)
 
-    await RavenMissionRunner(service, agent_loop).run(created["mission"]["id"])
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
 
-    mission = service.get_mission(created["mission"]["id"])
+    mission = service.get_mission(mission_id)
     assert mission.status == "completed"
     assert mission.evaluations[-1].verdict == "fail"
     assert mission.evaluations[-1].metrics["independent_review_ratio"] == 1
@@ -185,21 +233,58 @@ async def test_runner_does_not_propose_evolution_after_failed_review(tmp_path: P
     assert mission.capabilities == {}
 
 
-async def test_create_supports_science_template(tmp_path: Path) -> None:
-    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
-    result = await gtm_create(
-        {
-            "title": "Investigate a hypothesis",
-            "objective": "Design a reproducible experiment.",
-            "template_id": "ai_science",
-        },
-        service=service,
-    )
+async def test_node_timeout_fails_the_mission_and_closes_the_invocation(tmp_path: Path) -> None:
+    agent_loop = _fresh(_StallingAgentLoop())
+    service, mission_id = _planned(tmp_path, budget=BudgetPolicy(max_wall_clock_seconds=1))
 
-    mission = result["mission"]
-    assert mission["leader"]["platform"] == "raven"
-    assert mission["metadata"]["template_id"] == "ai_science"
-    assert [worker["role"] for worker in mission["work_items"]][0] == "literature_scout"
+    await RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path)).run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.status == "failed"
+    assert mission.work_items[0].status == "failed"
+    assert "exceeded the 1-second execution limit" in (mission.work_items[0].summary or "")
+    assert [row.outcome for row in mission.skill_invocations] == ["failed"]
+    assert mission.artifacts == []
+
+
+async def test_retry_resumes_from_the_last_artifact_and_increments_the_attempt(tmp_path: Path) -> None:
+    agent_loop = _fresh(_FlakyPositioningAgentLoop())
+    service, mission_id = _planned(tmp_path)
+    runner = RavenMissionRunner(service, agent_loop, resolver=_resolver(tmp_path))
+
+    await runner.run(mission_id)
+
+    failed = service.get_mission(mission_id)
+    assert failed.status == "failed"
+    assert [item.status for item in failed.work_items][:2] == ["completed", "failed"]
+    assert len(failed.artifacts) == 1
+
+    service.prepare_mission_retry(mission_id)
+    await runner.run(mission_id)
+
+    mission = service.get_mission(mission_id)
+    assert mission.status == "completed"
+    assert all(item.status == "completed" for item in mission.work_items)
+    assert mission.work_items[0].attempt == 0
+    assert mission.work_items[1].attempt == 1
+    assert len(mission.artifacts) == 6
+    assert [row.outcome for row in mission.skill_invocations].count("failed") == 1
+
+
+async def test_create_rejects_a_template_without_a_compiled_recipe(tmp_path: Path) -> None:
+    service = GtmMissionService(GtmMissionStore(tmp_path / "missions.json"))
+
+    with pytest.raises(ConfigValidationError, match="template has no recipe"):
+        await gtm_create(
+            {
+                "title": "Investigate a hypothesis",
+                "objective": "Design a reproducible experiment.",
+                "template_id": "ai_science",
+            },
+            service=service,
+        )
+
+    assert service.list_missions() == []
 
 
 def test_artifact_completeness_requires_all_sections() -> None:

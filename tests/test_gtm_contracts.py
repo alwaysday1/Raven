@@ -5,8 +5,10 @@ import pytest
 from raven.gtm.contracts import (
     REQUIRED_SECTIONS,
     ArtifactContract,
+    contract_for_artifact_kind,
     extract_review_verdict,
     get_contract,
+    is_review_artifact_kind,
     validate_artifact,
 )
 
@@ -119,6 +121,36 @@ def test_validate_artifact_raises_on_unknown_validator_ref() -> None:
     )
     with pytest.raises(ValueError, match="not_a_real_validator"):
         validate_artifact(contract, _SECTIONS)
+
+
+def test_kind_without_its_own_contract_is_graded_on_structure_alone() -> None:
+    assert contract_for_artifact_kind("literature_map").kind == "positioning_brief"
+    assert validate_artifact(contract_for_artifact_kind("literature_map"), _SECTIONS).ok
+
+
+def test_legacy_kind_grading_does_not_adopt_a_same_named_contracts_validators() -> None:
+    assert get_contract("market_signal_report").validator_refs == ["source_urls"]
+    assert contract_for_artifact_kind("market_signal_report").kind == "positioning_brief"
+    assert validate_artifact(contract_for_artifact_kind("market_signal_report"), _SECTIONS).ok
+
+
+def test_review_kinds_are_graded_against_the_evaluation_contract() -> None:
+    for kind in ("experiment_report", "evidence_evaluation", "reproducibility_report", "launch_evaluation"):
+        assert is_review_artifact_kind(kind)
+        assert contract_for_artifact_kind(kind).kind == "launch_evaluation"
+
+
+def test_campaign_kind_keeps_its_deterministic_validator() -> None:
+    assert contract_for_artifact_kind("campaign_plan").kind == "campaign_plan"
+    assert not validate_artifact(contract_for_artifact_kind("campaign_plan"), _SECTIONS).ok
+    assert validate_artifact(contract_for_artifact_kind("campaign_plan"), _campaign_body()).ok
+
+
+def test_gates_and_unknown_kinds_are_not_review_artifacts() -> None:
+    assert not is_review_artifact_kind("strategy_review")
+    assert not is_review_artifact_kind("campaign_plan")
+    assert not is_review_artifact_kind("not_a_kind")
+    assert not is_review_artifact_kind(None)
 
 
 def test_strategy_review_contract_requires_sections_without_extra_validators() -> None:
