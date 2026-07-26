@@ -191,7 +191,8 @@ Artifact kinds, and the capability evaluated after execution.
 **Recipe** (`gtm/recipes.py`):
 The declarative definition of which capabilities a goal needs and which Skills can supply
 them: an ordered list of Node Specs plus an approval policy (`none` / `publish_or_spend`).
-Looked up by capability id via `get_recipe`.
+Looked up by its own versioned `id` (for example `gtm.launch.v1`) via `get_recipe`, which is
+distinct from the broader `capability` it serves (for example `gtm.launch`).
 
 **Node Spec** (`gtm/recipes.py`):
 One node in a Recipe: the capability and Artifact Contract kind it must satisfy, its candidate
@@ -208,8 +209,8 @@ An external agent that understands the user's goal and can lead or continue a Mi
 as Codex or Claude Code. It is optional because Raven can operate as the Raven Leader.
 
 **Work Item** (`gtm/models.py`):
-One delegated execution unit derived from a compiled plan node inside a Mission. It carries
-`plan_node_id`, `skill_refs`, `attempt`, and `assigned_host` alongside role, task, model tier,
+One delegated execution unit inside a Mission. It carries `plan_node_id` naming the plan node
+it executes, plus `skill_refs`, `attempt`, and `assigned_host` alongside role, task, model tier,
 provider, status, result summary, token usage, and cost, so heterogeneous delegation stays
 auditable across Host Agents and skill-invocation retries.
 Replaces the old Worker Run.
