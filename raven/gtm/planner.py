@@ -99,10 +99,14 @@ class MissionPlanner:
         tokens = set(_TOKEN_RE.findall(lowered))
         for term in spec.trigger_terms:
             term = term.lower()
-            # ASCII/latin terms are matched against whole objective tokens so
-            # a short term like "pr" or "14" cannot fire on a substring of an
-            # unrelated word (e.g. "product"). CJK terms have no spaces to
-            # tokenize on, so they keep matching by plain substring.
+            # A term that is one unbroken run of ASCII letters, digits, or
+            # apostrophes matches against whole objective tokens, so a short term
+            # like "pr" or "14" cannot fire inside an unrelated word such as
+            # "product". Anything else, notably CJK terms that have no spaces to
+            # tokenize on, keeps matching by plain substring. Recipe data is held
+            # to that shape by test_trigger_terms_match_the_planner_assumption,
+            # so a multi-word or hyphenated term cannot slip into the substring
+            # branch unnoticed.
             if _ASCII_TERM_RE.match(term):
                 if term in tokens:
                     return True

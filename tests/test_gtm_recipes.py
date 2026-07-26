@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -89,3 +90,17 @@ def test_content_node_prefers_the_dedicated_content_skill() -> None:
     content = next(node for node in get_recipe("gtm.launch.v1").nodes if node.id == "content")
     assert content.candidate_skills == ["local/gtm-content-plan", "local/gtm-campaign-plan"]
     assert SKILL_CATALOG["local/gtm-content-plan"].capabilities == ["gtm.content.seo-content"]
+
+
+def test_trigger_terms_match_the_planner_assumption() -> None:
+    single_ascii_token = re.compile(r"^[a-z0-9']+$")
+    has_ascii_word_char = re.compile(r"[a-z0-9']")
+    for recipe in RECIPES.values():
+        for node in recipe.nodes:
+            for term in node.trigger_terms:
+                lowered = term.lower()
+                assert single_ascii_token.match(lowered) or not has_ascii_word_char.search(lowered), (
+                    f"{recipe.id}/{node.id} trigger term {term!r} is neither a single ASCII token nor "
+                    "free of ASCII word characters, so MissionPlanner._is_selected would fall back to "
+                    "substring matching and could fire inside an unrelated word"
+                )
