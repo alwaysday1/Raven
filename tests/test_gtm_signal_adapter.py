@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from raven.gtm.adapters.signal import MarketSignalSearchTool
 from raven.gtm.models import HostIdentity
 from raven.gtm.service import GtmMissionService
+from raven.gtm.skills import content_digest
 from raven.gtm.store import GtmMissionStore
 
 
@@ -24,6 +26,35 @@ class _Search:
 class _Fetch:
     async def execute(self, **kwargs) -> str:
         return f"Full page body for {kwargs['url']} describing durable missions."
+
+
+class _JsonFetch:
+    async def execute(self, **kwargs) -> str:
+        return json.dumps(
+            {
+                "url": kwargs["url"],
+                "finalUrl": kwargs["url"],
+                "status": 200,
+                "extractor": "jina-reader",
+                "extractMode": "markdown",
+                "truncated": False,
+                "length": 71,
+                "text": "Raven ships durable missions and survives host restarts in production.",
+            }
+        )
+
+
+class _TwoResultSearch:
+    async def execute(self, **kwargs) -> str:
+        return (
+            "1. Alpha result headline\n"
+            "   https://example.test/alpha\n"
+            "   Alpha snippet mentions only alpha content here.\n"
+            + ("-" * 600)
+            + "\n2. Beta result headline\n"
+            "   https://example.test/beta\n"
+            "   Beta snippet mentions only beta content here.\n"
+        )
 
 
 def _service(tmp_path: Path) -> tuple[GtmMissionService, str]:
@@ -91,3 +122,50 @@ def test_tool_schema_declares_query_and_optional_fetch_url(tmp_path: Path) -> No
     assert tool.name == "market_signal_search"
     assert tool.parameters["required"] == ["query"]
     assert "fetch_url" in tool.parameters["properties"]
+
+
+def test_fetch_extracts_page_text_from_a_json_envelope(tmp_path: Path) -> None:
+    service, mission_id = _service(tmp_path)
+    tool = MarketSignalSearchTool(
+        service=service,
+        mission_id=mission_id,
+        search_tool=_Search(),
+        fetch_tool=_JsonFetch(),
+    )
+    asyncio.run(tool.execute(query="raven", fetch_url="https://example.test/raven-launch"))
+    record = service.get_mission(mission_id).evidence_records[0]
+    assert "Raven ships durable missions and survives host restarts" in record.excerpt
+    for envelope_key in ("finalUrl", "extractor", "extractMode", "truncated", "jina-reader"):
+        assert envelope_key not in record.excerpt
+    assert record.content_digest == content_digest(record.excerpt)
+
+
+def test_fetch_falls_back_to_raw_response_when_not_json(tmp_path: Path) -> None:
+    tool, service, mission_id = _tool(tmp_path)
+    asyncio.run(tool.execute(query="raven"))
+    asyncio.run(tool.execute(query="raven", fetch_url="https://example.test/raven-launch"))
+    record = service.get_mission(mission_id).evidence_records[0]
+    assert "Full page body" in record.excerpt
+    assert record.content_digest == content_digest(record.excerpt)
+
+
+def test_search_gives_each_url_its_own_excerpt(tmp_path: Path) -> None:
+    service, mission_id = _service(tmp_path)
+    tool = MarketSignalSearchTool(
+        service=service,
+        mission_id=mission_id,
+        search_tool=_TwoResultSearch(),
+        fetch_tool=_Fetch(),
+    )
+    asyncio.run(tool.execute(query="raven"))
+    records = service.get_mission(mission_id).evidence_records
+    assert len(records) == 2
+    alpha = next(item for item in records if item.source_url == "https://example.test/alpha")
+    beta = next(item for item in records if item.source_url == "https://example.test/beta")
+    assert alpha.excerpt != beta.excerpt
+    assert "alpha" in alpha.excerpt.lower()
+    assert "beta" not in alpha.excerpt.lower()
+    assert "beta" in beta.excerpt.lower()
+    assert "alpha" not in beta.excerpt.lower()
+    assert alpha.content_digest == content_digest(alpha.excerpt)
+    assert beta.content_digest == content_digest(beta.excerpt)

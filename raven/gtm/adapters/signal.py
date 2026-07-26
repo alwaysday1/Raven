@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -12,6 +13,7 @@ from raven.gtm.skills import content_digest
 
 _URL_RE = re.compile(r"https?://[^\s<>)\]}'\"]+")
 _EXCERPT_LIMIT = 600
+_EXCERPT_RADIUS = 250
 _MAX_RESULTS = 8
 
 
@@ -59,7 +61,8 @@ class MarketSignalSearchTool(Tool):
             return f"No sourced results for {query}. Do not repeat this query."
         lines = []
         for url in urls:
-            record = self._record(url, title=query, excerpt=raw, retrieved_with=self.name)
+            excerpt = _excerpt_around(raw, url)
+            record = self._record(url, title=query, excerpt=excerpt, retrieved_with=self.name)
             lines.append(f"[{record.id}] {url}")
         body = "\n".join(lines)
         return (
@@ -69,10 +72,11 @@ class MarketSignalSearchTool(Tool):
         )
 
     async def _fetch(self, url: str) -> str:
-        page = await self.fetch_tool.execute(url=url)
-        record = self._record(url, title=url, excerpt=page, retrieved_with=f"{self.name}:fetch")
+        raw = await self.fetch_tool.execute(url=url)
+        text = _extract_fetched_text(raw)
+        record = self._record(url, title=url, excerpt=text, retrieved_with=f"{self.name}:fetch")
         return (
-            f"[{record.id}] {url}\n\n{page[:_EXCERPT_LIMIT]}\n\n"
+            f"[{record.id}] {url}\n\n{text[:_EXCERPT_LIMIT]}\n\n"
             "Cite the evidence id and the complete URL for every claim you draw from this page."
         )
 
@@ -87,6 +91,25 @@ class MarketSignalSearchTool(Tool):
         )
         mission = self.service.record_evidence(self.mission_id, record)
         return next(item for item in mission.evidence_records if item.source_url == url)
+
+
+def _extract_fetched_text(raw: str) -> str:
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return raw
+    if isinstance(payload, dict) and "text" in payload:
+        return str(payload["text"])
+    return raw
+
+
+def _excerpt_around(raw: str, url: str) -> str:
+    idx = raw.find(url)
+    if idx == -1:
+        return raw
+    start = max(0, idx - _EXCERPT_RADIUS)
+    end = min(len(raw), idx + len(url) + _EXCERPT_RADIUS)
+    return raw[start:end].strip()
 
 
 def build_signal_tools(service: GtmMissionService, mission_id: str) -> list[Tool]:
