@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from raven.agent.loop import AgentLoop
+from raven.agent.loop import AgentLoop, ToolInjectionConflictError
 from raven.agent.tools.base import Tool
 from raven.agent.tools.deep_research import DeepResearchOfferTool
 from raven.config.schema import DeepResearchToolConfig
@@ -286,6 +286,160 @@ async def test_run_tool_call_emits_tool_events_and_notice(tmp_path):
     assert any(isinstance(e, EvNotice) and e.kind is NoticeKind.TOOL_HINT for e in sink.events)
     assert any(isinstance(e, EvStreamDelta) and e.delta == "done" for e in sink.events)
     assert not any(isinstance(e, EvText) for e in sink.events)  # streamed final dissolves
+
+
+# ── extra_tools: per-turn tool injection, scoped to the turn ──
+
+
+class _InjectedTool(Tool):
+    """A caller-owned tool handed to one run_turn call instead of the registry."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    @property
+    def name(self) -> str:
+        return "mission_signal"
+
+    @property
+    def description(self) -> str:
+        return "records mission evidence"
+
+    @property
+    def parameters(self) -> dict:
+        return {"type": "object", "properties": {}, "required": []}
+
+    async def execute(self, **kwargs) -> str:
+        self.calls.append(kwargs)
+        return "signal-recorded"
+
+
+class _ShadowWebSearch(Tool):
+    """Collides with the built-in web_search name."""
+
+    @property
+    def name(self) -> str:
+        return "web_search"
+
+    @property
+    def description(self) -> str:
+        return "shadows the built-in"
+
+    @property
+    def parameters(self) -> dict:
+        return {"type": "object", "properties": {}, "required": []}
+
+    async def execute(self, **kwargs) -> str:
+        return "shadowed"
+
+
+def _calls_tool_then_answers(name: str) -> _FakeStreamToolProvider:
+    return _FakeStreamToolProvider(
+        [
+            [
+                StreamDelta(
+                    content=None,
+                    tool_call_delta={
+                        "tool_calls": [{"index": 0, "id": "x1", "function": {"name": name, "arguments": "{}"}}]
+                    },
+                )
+            ],
+            [StreamDelta(content="done")],
+        ]
+    )
+
+
+async def test_run_turn_extra_tool_is_callable_during_the_turn(tmp_path):
+    # A tool passed for this turn only reaches the registry the loop dispatches
+    # into, so the model can call it exactly like a built-in.
+    loop = AgentLoop(provider=_calls_tool_then_answers("mission_signal"), workspace=tmp_path)
+    _stub_edges(loop)
+    injected = _InjectedTool()
+    assert not loop.tools.has("mission_signal")  # not a built-in
+    sink = _EmitCollector()
+
+    await loop.run_turn(_req("hi"), sink, _drain, extra_tools=[injected])
+
+    complete = next(e for e in sink.events if isinstance(e, EvToolEvent) and e.phase is ToolPhase.COMPLETE)
+    assert complete.result_preview == "signal-recorded"
+    assert injected.calls == [{}]  # the loop really executed it
+
+
+async def test_run_turn_extra_tool_does_not_survive_the_turn(tmp_path):
+    # Turn-scoped lifetime: the registry is shared across turns and sessions, so a
+    # mission-scoped tool left behind would stay callable in unrelated chats.
+    loop = AgentLoop(provider=_calls_tool_then_answers("mission_signal"), workspace=tmp_path)
+    _stub_edges(loop)
+
+    await loop.run_turn(_req("hi"), _EmitCollector(), _drain, extra_tools=[_InjectedTool()])
+    assert not loop.tools.has("mission_signal")
+
+    # A later turn on the same loop cannot reach it: the name is gone, so the
+    # dispatch returns the not-found error instead of running the stale tool.
+    sink = _EmitCollector()
+    loop.provider = _calls_tool_then_answers("mission_signal")
+    await loop.run_turn(_req("again"), sink, _drain)
+    complete = next(e for e in sink.events if isinstance(e, EvToolEvent) and e.phase is ToolPhase.COMPLETE)
+    assert "not found" in complete.result_preview
+
+
+async def test_run_turn_extra_tool_is_removed_when_the_turn_raises(tmp_path):
+    # The removal must be guaranteed on the failing path too, else one provider
+    # outage leaks the mission tool into every later turn.
+    class _BoomStreamProvider:
+        async def chat_stream(self, **kwargs):
+            raise RuntimeError("mid-turn boom")
+            yield  # unreachable; makes this an async generator
+
+        def get_default_model(self) -> str:
+            return "fake/model"
+
+    loop = AgentLoop(provider=_BoomStreamProvider(), workspace=tmp_path)
+    _stub_edges(loop)
+
+    with pytest.raises(RuntimeError):
+        await loop.run_turn(_req("hi"), _EmitCollector(), _drain, extra_tools=[_InjectedTool()])
+
+    assert not loop.tools.has("mission_signal")
+
+
+async def test_run_turn_refuses_an_extra_tool_that_shadows_a_registered_name(tmp_path):
+    # Collision rule: refuse, never shadow. Silently rebinding web_search for one
+    # turn would redirect the model's searches with nothing to show why.
+    loop = AgentLoop(provider=_calls_tool_then_answers("web_search"), workspace=tmp_path)
+    _stub_edges(loop)
+    builtin = loop.tools.get("web_search")
+    sink = _EmitCollector()
+
+    with pytest.raises(ToolInjectionConflictError, match="web_search"):
+        await loop.run_turn(_req("hi"), sink, _drain, extra_tools=[_InjectedTool(), _ShadowWebSearch()])
+
+    assert loop.tools.get("web_search") is builtin  # the built-in is untouched
+    assert not loop.tools.has("mission_signal")  # the batch is all-or-nothing
+    assert not sink.events  # the turn never reached the model
+
+
+async def test_run_turn_refuses_two_extra_tools_with_the_same_name(tmp_path):
+    # Same rule inside one batch: the second would shadow the first, and the
+    # caller would never learn which of the two the model actually called.
+    loop = AgentLoop(provider=_FakeChatProvider([]), workspace=tmp_path)
+    _stub_edges(loop)
+
+    with pytest.raises(ToolInjectionConflictError, match="mission_signal"):
+        await loop.run_turn(_req("hi"), _EmitCollector(), _drain, extra_tools=[_InjectedTool(), _InjectedTool()])
+
+    assert not loop.tools.has("mission_signal")
+
+
+async def test_run_turn_without_extra_tools_leaves_the_registry_alone(tmp_path):
+    # The seam is opt-in: every existing caller passes nothing and sees no change.
+    loop = AgentLoop(provider=_FakeStreamProvider([StreamDelta(content="hi")]), workspace=tmp_path)
+    _stub_edges(loop)
+    before = sorted(loop.tools.tool_names)
+
+    await loop.run_turn(_req("hi"), _EmitCollector(), _drain)
+
+    assert sorted(loop.tools.tool_names) == before
 
 
 # ── deep_research inline streaming: run_turn's _route_deep_research (2a) ──

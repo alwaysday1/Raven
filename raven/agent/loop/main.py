@@ -6,11 +6,11 @@ import asyncio
 import json
 import re
 import time
-from contextlib import AsyncExitStack, aclosing
+from contextlib import AsyncExitStack, aclosing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterator, Sequence
 
 from loguru import logger
 
@@ -96,6 +96,16 @@ class TurnOutcome:
     status: str = "completed"  # "completed" | "interrupted" | "error"
     checkpoint_id: str | None = None
     edited_files: list[str] = field(default_factory=list)
+
+
+class ToolInjectionConflictError(ValueError):
+    """A ``run_turn(extra_tools=...)`` name is already taken.
+
+    Raised instead of shadowing: an injected tool that quietly rebound a
+    built-in name for one turn would redirect the model's calls with nothing in
+    the turn's output to show why, and restoring the original afterwards would
+    still leave the shadow live for the whole turn. The caller renames instead.
+    """
 
 
 def _filter_qualified_ids(
@@ -1132,6 +1142,38 @@ class AgentLoop:
                     pass
                 self._mcp_stack = None
             raise
+
+    @contextmanager
+    def _turn_scoped_tools(self, tools: "Sequence[Tool] | None") -> "Iterator[None]":
+        """Register ``tools`` for the body only, then remove them again.
+
+        The ToolRegistry is one shared table for every turn and every session, so
+        a caller-owned tool (e.g. a GTM mission's evidence-recording search, which
+        carries a mission id and a service handle) must be gone by the time the
+        turn returns — on the raising path too, or one provider outage leaves it
+        callable in unrelated conversations.
+
+        A name already registered raises ToolInjectionConflictError and nothing is
+        registered, so a partly-applied batch can never shadow a built-in either.
+        """
+        if not tools:
+            yield
+            return
+        taken: list[str] = []
+        seen: set[str] = set()
+        for tool in tools:
+            if self.tools.has(tool.name) or tool.name in seen:
+                taken.append(tool.name)
+            seen.add(tool.name)
+        if taken:
+            raise ToolInjectionConflictError(f"cannot inject already-registered tool name(s): {', '.join(taken)}")
+        for tool in tools:
+            self.tools.register(tool)
+        try:
+            yield
+        finally:
+            for tool in tools:
+                self.tools.unregister(tool.name)
 
     def _register_real_deep_research(self, cfg: DeepResearchToolConfig) -> None:
         """Build the working deep_research tool (+ async manager) and register it.
@@ -2280,6 +2322,7 @@ class AgentLoop:
         tools_enabled: bool = True,
         max_output_tokens: int | None = None,
         reasoning_effort: str | None = None,
+        extra_tools: "Sequence[Tool] | None" = None,
     ) -> TurnOutcome:
         """Spine-native turn entry: consume a TurnRequest, fan the agent's output
         onto the single ``emit``, return a TurnOutcome. Collapses the legacy
@@ -2313,6 +2356,12 @@ class AgentLoop:
 
         ``drain`` pulls user messages injected mid-turn (BusyPolicy.INJECT); it
         is threaded into the agent loop and consumed at the top of each iteration.
+
+        ``extra_tools`` lends the turn a caller-built tool the loop knows nothing
+        about (a GTM mission's evidence-recording search, say): it joins the
+        registry for this turn only and is removed again on the way out — see
+        ``_turn_scoped_tools`` for the lifetime and the name-collision rule. Like
+        every built-in it is offered to the model only when ``tools_enabled``.
         """
         from raven.proactive_engine.schedulers.cron.tool import CronTool
         from raven.spine.events import (
@@ -2466,21 +2515,25 @@ class AgentLoop:
         try:
             await self._start_executor()
             await self._connect_mcp()
-            out = await self._process_message(
-                req,
-                session_key=cid,
-                on_progress=on_progress,
-                on_token_delta=on_token if stream else None,
-                on_reasoning_delta=on_reasoning if stream else None,
-                on_tool_event=on_tool,
-                usage_sink=usage_sink,
-                origin=req.origin,
-                drain=drain,
-                max_iterations=max_iterations,
-                tools_enabled=tools_enabled,
-                max_output_tokens=max_output_tokens,
-                reasoning_effort=reasoning_effort,
-            )
+            # Injected after MCP connect so the collision check covers MCP tool
+            # names too, and inside the try so a refused batch still tears the
+            # executor down and resets the cron context like any failed turn.
+            with self._turn_scoped_tools(extra_tools):
+                out = await self._process_message(
+                    req,
+                    session_key=cid,
+                    on_progress=on_progress,
+                    on_token_delta=on_token if stream else None,
+                    on_reasoning_delta=on_reasoning if stream else None,
+                    on_tool_event=on_tool,
+                    usage_sink=usage_sink,
+                    origin=req.origin,
+                    drain=drain,
+                    max_iterations=max_iterations,
+                    tools_enabled=tools_enabled,
+                    max_output_tokens=max_output_tokens,
+                    reasoning_effort=reasoning_effort,
+                )
         except Exception:
             await self.close_executor()
             raise
