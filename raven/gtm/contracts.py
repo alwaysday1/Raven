@@ -18,6 +18,8 @@ REQUIRED_SECTIONS = (
 _URL_RE = re.compile(r"https?://[^\s<>)\]}'\"]+")
 _VERDICT_RE = re.compile(r"verdict\s*[:：]\s*(pass|improve|fail)\b")
 _DAY_TABLE_ROW_RE = re.compile(r"(?im)^\|\s*d(?:ay)?\s*([1-9]|1[0-4])\s*\|")
+_DAY_TABLE_HEADER_RE = re.compile(r"(?im)^\|\s*day\s*\|")
+_DAY_TABLE_BARE_ROW_RE = re.compile(r"(?im)^\|\s*([1-9]|1[0-4])\s*\|")
 _DAY_PROSE_RE = re.compile(r"\bday\s*([1-9]|1[0-4])\b")
 _DAY_ZH_RE = re.compile(r"第\s*([1-9]|1[0-4])\s*天")
 _CAMPAIGN_TERMS = (
@@ -68,6 +70,11 @@ def _validate_campaign_day_table(content: str) -> bool:
     days = {int(value) for value in _DAY_PROSE_RE.findall(lowered)}
     days.update(int(value) for value in _DAY_ZH_RE.findall(content))
     days.update(int(value) for value in _DAY_TABLE_ROW_RE.findall(content))
+    # Bare numeric rows (e.g. "| 1 | ... |") only count as day rows when a
+    # "| Day |" header is present; otherwise any small-integer table column
+    # (a rank, a count, ...) would be miscounted as campaign days.
+    if _DAY_TABLE_HEADER_RE.search(content):
+        days.update(int(value) for value in _DAY_TABLE_BARE_ROW_RE.findall(content))
     if days != set(range(1, 15)):
         return False
     return all(any(term in lowered for term in terms) for terms in _CAMPAIGN_TERMS)
@@ -144,6 +151,9 @@ def validate_artifact(contract: ArtifactContract, content: str) -> ContractRepor
         for section in contract.required_sections
         if not any(heading.startswith(section) for heading in headings)
     ]
+    for ref in contract.validator_refs:
+        if ref not in VALIDATORS:
+            raise ValueError(f"unknown validator ref {ref!r} in contract {contract.kind!r}")
     failed = [ref for ref in contract.validator_refs if not VALIDATORS[ref](content)]
     return ContractReport(ok=not missing and not failed, missing_sections=missing, failed_validators=failed)
 
