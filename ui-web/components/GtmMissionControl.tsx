@@ -45,21 +45,21 @@ const COPY = {
   en: {
     artifacts: "ARTIFACTS",
     artifactsDescription: "durable, evidence-linked outputs",
-    artifactsEmpty: "Artifacts appear as Raven workers complete their assigned work.",
+    artifactsEmpty: "Artifacts appear as Skill-backed Work Items complete.",
     artifactsHeading: "Work survives the chat window",
     artifactsKicker: "SHARED ARTIFACTS",
     before: "BEFORE",
     benchmark: "evidence score",
-    capabilityEmpty: "Raven proposes an evolution candidate only after evidence and evaluation are recorded.",
-    capabilityHeading: "Evidence becomes an evolution candidate",
-    capabilityKicker: "GOVERNED EVOLUTION",
+    capabilityEmpty: "A Mission verdict does not automatically create or promote a capability candidate.",
+    capabilityHeading: "Capability candidates remain separate from delivery",
+    capabilityKicker: "GOVERNED CANDIDATES",
     completed: "completed",
     continuation: "OPERATING PLAYBOOK",
     continuationBody: "Review how Raven turns objectives into evaluated deliverables.",
     cost: "COST",
     costDescription: "Mission execution spend",
     currentLeader: "EXECUTION LEADER",
-    currentLeaderBody: "Decomposes the objective and directs specialist work.",
+    currentLeaderBody: "Compiles the objective into a Skill-backed plan and directs Work Items.",
     currentMission: "CURRENT MISSION",
     evidenceLink: "evidence link",
     evidenceLinks: "evidence links",
@@ -81,29 +81,29 @@ const COPY = {
     noMissionBody: "Create and run one directly from Raven Web.",
     online: "Raven ready",
     persistedBy: "PERSISTED BY",
-    persistedByBody: "Mission, workers, artifacts, spend, evaluation, and capability history.",
+    persistedByBody: "Mission Plan, Work Items, Skill Invocations, Artifacts, spend, Judge verdict, and candidate history.",
     progress: "progress",
     ravenPrinciple: "Raven turns objectives into auditable execution.",
-    ravenPrincipleBody: "Workers, deliverables, cost, evaluation, and evolution candidates stay on one ledger.",
-    routed: "TASK CAPSULED",
-    routedDescription: "workers receive bounded mission context",
+    ravenPrincipleBody: "Plans, Skill Invocations, deliverables, cost, Judge verdicts, and candidates stay on one ledger.",
+    routed: "SKILL-BOUND",
+    routedDescription: "Plan Nodes resolve versioned Skills",
     status: "Status",
     sync: "Sync ledger",
-    teamDescription: "heterogeneous specialists completed",
-    teamHeading: "Specialist roles with isolated context",
-    teamKicker: "EXECUTION TEAM",
+    teamDescription: "Skill-backed Plan Nodes completed",
+    teamHeading: "Plan Nodes resolve Skills at execution time",
+    teamKicker: "MISSION PLAN",
     thesisFirst: "From objective",
     thesisSecond: "to verified delivery.",
     tokens: "TOKENS",
-    tokensDescription: "visible across every worker",
-    validated: "promotion remains gated",
+    tokensDescription: "visible across every Skill Invocation",
+    validated: "candidate is not an automatic Skill upgrade",
     web: "Raven Web",
-    workers: "WORKERS",
+    workers: "PLAN NODES",
     continuityHeading: "One auditable path from objective to reusable capability.",
     continuityKicker: "MISSION EXECUTION LOOP",
-    evaluationEmpty: "An independent evaluator records whether the delivery meets the objective.",
+    evaluationEmpty: "An independent Judge records whether the delivery meets the objective.",
     evaluationHeading: "Did the delivery meet the objective?",
-    evaluationKicker: "INDEPENDENT EVALUATION",
+    evaluationKicker: "INDEPENDENT JUDGE",
     after: "AFTER",
     nodeHost: "Host",
     nodeModel: "Model",
@@ -120,21 +120,21 @@ const COPY = {
   zh: {
     artifacts: "成果",
     artifactsDescription: "可持久保存、带证据关联的输出",
-    artifactsEmpty: "Raven Worker 完成工作后，成果会自动出现在这里。",
+    artifactsEmpty: "Skill-backed Work Item 完成后，成果会自动出现在这里。",
     artifactsHeading: "工作成果不会随对话结束而消失",
     artifactsKicker: "共享成果",
     before: "升级前",
     benchmark: "证据评分",
-    capabilityEmpty: "只有记录证据和评估后，Raven 才会提出进化候选。",
-    capabilityHeading: "将验证过的经验形成进化候选",
-    capabilityKicker: "受控自进化",
+    capabilityEmpty: "Mission 结论不会自动创建或发布能力候选。",
+    capabilityHeading: "能力候选与本次交付保持分离",
+    capabilityKicker: "受控候选",
     completed: "已完成",
     continuation: "执行手册",
     continuationBody: "查看 Raven 如何把目标转化为经过评估的交付成果。",
     cost: "成本",
     costDescription: "Mission 执行成本",
     currentLeader: "执行负责人",
-    currentLeaderBody: "拆解目标并领导专业 Worker 执行。",
+    currentLeaderBody: "把目标编译成 Skill-backed Plan，并调度 Work Item。",
     currentMission: "当前任务",
     evidenceLink: "条证据关联",
     evidenceLinks: "条证据关联",
@@ -156,29 +156,29 @@ const COPY = {
     noMissionBody: "直接从 Raven Web 创建并执行一个任务。",
     online: "Raven 已就绪",
     persistedBy: "持续保存",
-    persistedByBody: "任务、成员、成果、成本、评估和能力版本都会被保留。",
+    persistedByBody: "Mission Plan、Work Item、Skill Invocation、Artifact、成本、Judge 结论和候选历史都会被保留。",
     progress: "进度",
     ravenPrinciple: "Raven 把目标转化为可审计的执行过程。",
-    ravenPrincipleBody: "Worker、成果、成本、评估和进化候选都保存在同一条账本上。",
-    routed: "最小任务胶囊",
-    routedDescription: "只向 Worker 提供完成任务所需的上下文",
+    ravenPrincipleBody: "Plan、Skill Invocation、成果、成本、Judge 结论和候选都保存在同一条账本上。",
+    routed: "SKILL 绑定",
+    routedDescription: "Plan Node 解析到带版本的 Skill",
     status: "状态",
     sync: "同步账本",
-    teamDescription: "异构专业 Worker 已完成",
-    teamHeading: "专业角色使用隔离上下文执行",
-    teamKicker: "执行团队",
+    teamDescription: "Skill-backed Plan Node 已完成",
+    teamHeading: "Plan Node 在执行时解析 Skill",
+    teamKicker: "MISSION PLAN",
     thesisFirst: "从一个目标，",
     thesisSecond: "到可验证的真实交付。",
     tokens: "TOKEN",
-    tokensDescription: "每个 Worker 的消耗都可追踪",
-    validated: "正式升级仍需验证",
+    tokensDescription: "每次 Skill Invocation 的消耗都可追踪",
+    validated: "候选不会自动升级 Skill",
     web: "返回 Raven Web",
-    workers: "WORKER",
+    workers: "PLAN NODE",
     continuityHeading: "从目标到可复用能力，每一步都可追踪。",
     continuityKicker: "任务执行闭环",
-    evaluationEmpty: "独立评估者会记录交付是否真正达到目标。",
+    evaluationEmpty: "独立 Judge 会记录交付是否真正达到目标。",
     evaluationHeading: "交付是否真正达到目标？",
-    evaluationKicker: "独立评估",
+    evaluationKicker: "独立 JUDGE",
     after: "升级后",
     nodeHost: "主机",
     nodeModel: "模型",
@@ -195,8 +195,8 @@ const COPY = {
 } as const;
 
 const STAGES = {
-  en: ["Team ready", "Work running", "Artifacts saved", "Advisor decision", "Delivery complete", "Evaluation recorded", "Evolution proposed", "Mission preserved"],
-  zh: ["团队就绪", "执行中", "成果已保存", "顾问决策", "交付完成", "评估已记录", "进化候选", "任务已保存"]
+  en: ["Plan compiled", "Work running", "Artifacts saved", "Strategy reviewed", "Delivery complete", "Judge recorded", "Candidate recorded", "Mission preserved"],
+  zh: ["计划已编译", "执行中", "成果已保存", "策略已复核", "交付完成", "Judge 已记录", "候选已记录", "任务已保存"]
 } as const;
 
 const STATUS_LABELS: Record<string, string> = {
@@ -242,14 +242,14 @@ function localizedStatus(status: string, locale: GtmLocale): string {
 
 function eventLabel(event: GtmMissionEvent, locale: GtmLocale): string {
   if (locale === "en") return event.message;
-  if (event.type === "mission.created") return "任务已创建，Raven 开始派发专业 Worker 执行。";
+  if (event.type === "mission.created") return "任务已创建，Raven 开始编译 Skill-backed Mission Plan。";
   if (event.type === "mission.draft") return "任务仍处于待启动状态。";
   if (event.type === "mission.active") return "任务正在执行中。";
   if (event.type === "mission.paused") return "任务已暂停。";
   if (event.type === "mission.completed") return "任务已完成交付。";
   if (event.type === "mission.failed") return "任务执行被质量门拦截。";
   if (event.type === "mission.resumed") return "Raven 从持久化成果恢复了任务执行。";
-  if (event.type === "work_item.added") return "新的专业 Worker 已加入任务。";
+  if (event.type === "work_item.added") return "新的 Plan Node 已编译为 Work Item。";
   if (event.type === "work_item.queued") return `${event.actor} 已进入执行队列。`;
   if (event.type === "work_item.running") return `${event.actor} 正在执行。`;
   if (event.type === "work_item.completed") return `${event.actor} 已完成工作并记录结果。`;
@@ -257,7 +257,7 @@ function eventLabel(event: GtmMissionEvent, locale: GtmLocale): string {
   if (event.type === "work_item.cancelled") return `${event.actor} 的工作已取消。`;
   if (event.type === "artifact.created") return "新的成果已保存到共享账本。";
   if (event.type === "mission.handoff") return "任务主控已切换，全部执行状态保持不变。";
-  if (event.type === "evaluation.recorded") return "独立评估结果已记录。";
+  if (event.type === "evaluation.recorded") return "独立 Judge 结论已记录。";
   if (event.type === "skill.invoked") return "已调用一个 Skill 执行工作项。";
   if (event.type === "skill.completed") return "Skill 执行完成并记录结果。";
   if (event.type === "evolution.proposed") return "已提出带证据的能力升级方案。";
@@ -407,9 +407,9 @@ export function GtmMissionControl() {
   }, []);
 
   const stage = selected ? missionStage(selected) : 0;
-  const completedWorkers = selected?.work_items.filter((worker) => worker.status === "completed").length ?? 0;
+  const completedItems = selected?.work_items.filter((item) => item.status === "completed").length ?? 0;
   const totalTokens = selected ? selected.usage.input_tokens + selected.usage.output_tokens : 0;
-  const routedPercent = selected?.work_items.length ? Math.round((selected.work_items.filter((worker) => worker.task.trim()).length / selected.work_items.length) * 100) : 0;
+  const routedPercent = selected?.work_items.length ? Math.round((selected.work_items.filter((item) => item.skill_refs.length).length / selected.work_items.length) * 100) : 0;
   const evaluation = selected?.evaluations.at(-1);
   const evolution = selected?.evolutions.at(-1);
   const recentEvents = useMemo(() => selected?.events.slice(-10).reverse() ?? [], [selected]);
@@ -485,7 +485,7 @@ export function GtmMissionControl() {
               {error && <div className="gtm-error">{error}</div>}
 
               <section className="gtm-metrics">
-                <article><span><UsersRound size={17} /> {copy.workers}</span><strong>{completedWorkers}<small> / {selected.work_items.length}</small></strong><p>{copy.teamDescription}</p></article>
+                <article><span><UsersRound size={17} /> {copy.workers}</span><strong>{completedItems}<small> / {selected.work_items.length}</small></strong><p>{copy.teamDescription}</p></article>
                 <article><span><FileStack size={17} /> {copy.artifacts}</span><strong>{selected.artifacts.length}</strong><p>{copy.artifactsDescription}</p></article>
                 <article><span><Gauge size={17} /> {copy.tokens}</span><strong>{formatTokens(totalTokens, locale)}</strong><p>{copy.tokensDescription}</p></article>
                 <article><span><Zap size={17} /> {copy.routed}</span><strong>{routedPercent}%</strong><p>{copy.routedDescription}</p></article>

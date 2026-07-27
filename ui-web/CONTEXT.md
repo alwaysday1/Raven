@@ -24,16 +24,19 @@ save or clear provider keys), the Skill Hub browser, or the Channel table.
 
 **Mission Control**:
 The `/gtm` Web surface for observing a Mission. It visualizes the current leader,
-heterogeneous Work Items, Artifact graph, token and cost totals, Evaluation results,
-Evolution Proposals, and Host Handoffs. `/gtm/new` creates and starts a Raven-led Mission,
-`/gtm/guide` provides bilingual operating instructions, and `/gtm/architecture` explains the
-cross-domain design in Chinese. The architecture page also reads local screenshot evidence through
-TUI-RPC so real Web states can be shown without committing binary assets. External Host Agents can
-continue the same ledger through MCP.
+Mission Plan, Skill-backed Work Items, Skill Invocations, Artifacts, token and cost totals,
+Judge verdicts, Evolution Proposals, and Host Handoffs. `/gtm/new` creates, compiles, and starts
+a Raven-led Mission, while `/gtm/guide` provides bilingual operating instructions.
+`/gtm/architecture` documents the current Skill-first Mission Runtime: objective compilation,
+runtime Skill resolution, Artifact Contracts, Invocation traceability, the independent Judge,
+and explicit Stage 1 boundaries. The architecture page also reads local screenshot evidence
+through TUI-RPC so real Web states can be shown without committing binary assets. External Host
+Agents can continue the same ledger through MCP.
 
 **Mission Activity**:
 The sanitized tool-outcome feed shown for a Mission. Web reads it through
-`gtm.activity.list`; it never reads Worker JSONL files or Runtime paths directly.
+`gtm.activity.list`; it never reads authoritative Work Item session records or Runtime paths
+directly.
 
 **Skill Hub**:
 The evermind skill catalog at `skillhub.evermind.ai`. The Web browses it through the

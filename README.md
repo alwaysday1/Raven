@@ -384,6 +384,15 @@ Channels / TUI / Gateway
         +--> Evolver          benchmark-driven harness self-evolution
 ```
 
+### Skill-first GTM Missions
+
+Raven keeps GTM methodology in six versioned `SKILL.md` files rather than fixed Python Worker
+prompts. A Mission objective compiles into a four, five, or six-node Mission Plan; each Plan Node
+resolves its Skill at execution time, pins the content digest in a Skill Invocation, produces an
+Artifact checked against its declared Artifact Contract, and contributes to an independent Judge
+verdict. See [docs/mission-operations.md](docs/mission-operations.md) for triggers, operation, and
+current Stage 1 boundaries.
+
 ### Repo Layout
 
 ```text

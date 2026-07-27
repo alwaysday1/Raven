@@ -11,11 +11,11 @@ import type { GtmMission, GtmPlanNode } from "@/lib/rpc/types";
 const DEFAULTS = {
   en: {
     title: "Promote Raven",
-    objective: "Create and execute an evidence-based go-to-market plan that helps more developers understand, try, and adopt Raven."
+    objective: "Launch Raven with an evidence-based 14-day campaign covering content, SEO, PR, and outbound so more developers understand, try, and adopt it."
   },
   zh: {
     title: "推广 Raven",
-    objective: "制定并执行一套有证据支撑的市场推广方案，让更多开发者理解、试用并采用 Raven。"
+    objective: "推广并发布 Raven，在 14 天内形成有证据支撑的内容、SEO、PR 和 Outbound 执行方案，让更多开发者理解、试用并采用 Raven。"
   }
 } as const;
 
@@ -66,7 +66,7 @@ export function GtmMissionCreator() {
       <button onClick={toggleLocale} type="button"><Languages size={15} /> {zh ? "EN" : "中文"}</button>
     </header>
     <section className="gtm-form-card">
-      <div className="gtm-form-intro"><span><Network size={17} /> {zh ? "RAVEN 任务引擎" : "RAVEN MISSION ENGINE"}</span><h1>{zh ? "给 Raven 一个目标，获得可验证的真实交付" : "Give Raven an objective. Get verified delivery."}</h1><p>{zh ? "Raven 自动拆解目标、分配专业 Worker、执行任务、保存成果、评估质量，并为有效方法提出带证据的进化候选。" : "Raven decomposes the objective, assigns specialist workers, executes the work, preserves deliverables, evaluates quality, and proposes evidence-linked evolution candidates."}</p></div>
+      <div className="gtm-form-intro"><span><Network size={17} /> {zh ? "SKILL-FIRST 任务引擎" : "SKILL-FIRST MISSION ENGINE"}</span><h1>{zh ? "给 Raven 一个目标，获得可验证的真实交付" : "Give Raven an objective. Get verified delivery."}</h1><p>{zh ? "Raven 把目标编译成 4、5 或 6 个 Plan Node，在执行时解析对应 SKILL.md，验证每个 Artifact，并由独立 Judge 记录结论。" : "Raven compiles the objective into four, five, or six Plan Nodes, resolves each SKILL.md at execution time, validates every Artifact, and records an independent Judge verdict."}</p></div>
       <label><span>{zh ? "任务名称" : "Mission title"}</span><input onChange={(event) => setTitle(event.target.value)} value={title ?? DEFAULTS[locale].title} /></label>
       <label><span>{zh ? "目标" : "Objective"}</span><textarea onChange={(event) => setObjective(event.target.value)} rows={5} value={objective ?? DEFAULTS[locale].objective} /></label>
       <section className="gtm-mission-preview"><span>{zh ? "本次执行计划" : "Execution plan"}</span>{nodes.length

@@ -773,7 +773,7 @@ button {
 .gtm-system-map p { color: #7e9e90; font-size: 11px; line-height: 1.55; margin: 8px 0 0; }
 .gtm-system-map-arrow { align-self: center; color: #456b59 !important; }
 
-.gtm-system-map-workers {
+.gtm-system-map-nodes {
   align-self: center;
   background: rgba(12, 29, 23, .95);
   border: 1px solid rgba(103, 245, 173, .2);
@@ -781,15 +781,15 @@ button {
   padding: 18px;
 }
 
-.gtm-system-map-workers-title { align-items: center; display: grid; gap: 4px 10px; grid-template-columns: 20px 1fr; }
-.gtm-system-map-workers-title svg { grid-row: span 2; }
-.gtm-system-map-workers-title span { font-size: 12px; font-weight: 750; }
-.gtm-system-map-workers-title small { margin: 0; }
-.gtm-system-map-workers > div:last-child { display: grid; gap: 8px; margin-top: 16px; }
-.gtm-system-map-workers article { align-items: center; background: rgba(22, 48, 39, .75); border: 1px solid rgba(103, 245, 173, .09); border-radius: 10px; display: grid; gap: 2px 9px; grid-template-columns: 24px 1fr; padding: 10px; }
-.gtm-system-map-workers article > span { color: #67f5ad; font-size: 9px; grid-row: span 2; }
-.gtm-system-map-workers article strong { font-family: inherit; font-size: 11px; font-weight: 700; margin: 0; }
-.gtm-system-map-workers article small { margin: 0; }
+.gtm-system-map-nodes-title { align-items: center; display: grid; gap: 4px 10px; grid-template-columns: 20px 1fr; }
+.gtm-system-map-nodes-title svg { grid-row: span 2; }
+.gtm-system-map-nodes-title span { font-size: 12px; font-weight: 750; }
+.gtm-system-map-nodes-title small { margin: 0; }
+.gtm-system-map-nodes > div:last-child { display: grid; gap: 8px; margin-top: 16px; }
+.gtm-system-map-nodes article { align-items: center; background: rgba(22, 48, 39, .75); border: 1px solid rgba(103, 245, 173, .09); border-radius: 10px; display: grid; gap: 2px 9px; grid-template-columns: 24px 1fr; padding: 10px; }
+.gtm-system-map-nodes article > span { color: #67f5ad; font-size: 9px; grid-row: span 2; }
+.gtm-system-map-nodes article strong { font-family: inherit; font-size: 11px; font-weight: 700; margin: 0; }
+.gtm-system-map-nodes article small { margin: 0; }
 
 .gtm-system-map-gate,
 .gtm-system-map-capability {
@@ -3984,7 +3984,7 @@ button {
 .gtm-architecture-shell .gtm-system-map-entry,
 .gtm-architecture-shell .gtm-system-map-planner,
 .gtm-architecture-shell .gtm-system-map-output,
-.gtm-architecture-shell .gtm-system-map-workers,
+.gtm-architecture-shell .gtm-system-map-nodes,
 .gtm-architecture-shell .gtm-system-map-gate,
 .gtm-architecture-shell .gtm-system-map-capability {
   background: rgba(250, 248, 210, .92);
@@ -3996,8 +3996,8 @@ button {
 .gtm-architecture-shell .gtm-system-map small { color: var(--arch-green); }
 .gtm-architecture-shell .gtm-system-map p { color: var(--arch-muted); }
 .gtm-architecture-shell .gtm-system-map-arrow { color: var(--arch-brown) !important; }
-.gtm-architecture-shell .gtm-system-map-workers article { background: rgba(221, 213, 123, .42); border-color: var(--arch-line); }
-.gtm-architecture-shell .gtm-system-map-workers article > span { color: var(--arch-brown); }
+.gtm-architecture-shell .gtm-system-map-nodes article { background: rgba(221, 213, 123, .42); border-color: var(--arch-line); }
+.gtm-architecture-shell .gtm-system-map-nodes article > span { color: var(--arch-brown); }
 .gtm-architecture-shell .gtm-system-map-loop,
 .gtm-architecture-shell .gtm-system-map-loop svg { color: #8c541e; }
 
@@ -4192,14 +4192,14 @@ button {
 .gtm-architecture-shell .gtm-system-map-trigger,
 .gtm-architecture-shell .gtm-system-map-planner,
 .gtm-architecture-shell .gtm-system-map-output,
-.gtm-architecture-shell .gtm-system-map-workers,
+.gtm-architecture-shell .gtm-system-map-nodes,
 .gtm-architecture-shell .gtm-system-map-gate,
 .gtm-architecture-shell .gtm-system-map-capability {
   background: rgba(255, 255, 255, .76);
   border-color: rgba(29, 29, 25, .12);
 }
 
-.gtm-architecture-shell .gtm-system-map-workers article,
+.gtm-architecture-shell .gtm-system-map-nodes article,
 .gtm-architecture-shell .gtm-evolution-track article { background: #ffffcf; }
 
 .gtm-architecture-shell .gtm-live-previews > article,
@@ -4793,7 +4793,7 @@ button {
 .gtm-architecture-shell .gtm-system-map-entry,
 .gtm-architecture-shell .gtm-system-map-planner,
 .gtm-architecture-shell .gtm-system-map-output,
-.gtm-architecture-shell .gtm-system-map-workers,
+.gtm-architecture-shell .gtm-system-map-nodes,
 .gtm-architecture-shell .gtm-system-map-gate,
 .gtm-architecture-shell .gtm-system-map-capability,
 .gtm-architecture-shell .gtm-evolution-track article {
@@ -4802,9 +4802,70 @@ button {
   box-shadow: none;
 }
 
-.gtm-architecture-shell .gtm-system-map-workers article {
+.gtm-architecture-shell .gtm-system-map-nodes article {
   background: #f7f4e9;
   border-color: rgba(49, 48, 46, .09);
+}
+
+.gtm-skill-library-grid article {
+  min-height: 330px;
+}
+
+.gtm-skill-library-grid code {
+  color: var(--arch-brown);
+  display: block;
+  font-family: var(--font-geist-mono), "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
+  margin-top: 42px;
+  overflow-wrap: anywhere;
+}
+
+.gtm-skill-library-grid h3 {
+  margin-top: 12px;
+}
+
+.gtm-plan-examples {
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 22px;
+}
+
+.gtm-plan-examples article {
+  min-height: 138px;
+}
+
+.gtm-skill-boundary-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gtm-skill-boundary-grid article {
+  align-items: flex-start;
+  background: rgba(255, 254, 247, .9);
+  border: 1px solid var(--arch-line);
+  border-radius: 18px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: auto 1fr;
+  min-height: 160px;
+  padding: 22px;
+}
+
+.gtm-skill-boundary-grid svg {
+  color: #a65d3d;
+}
+
+.gtm-skill-boundary-grid h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+
+.gtm-skill-boundary-grid p {
+  color: var(--arch-muted);
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 0;
 }
 
 .gtm-architecture-shell .gtm-system-map-arrow,
@@ -4924,7 +4985,7 @@ button {
   padding-top: 13px;
 }
 
-.gtm-proof-worker-list,
+.gtm-proof-work-item-list,
 .gtm-proof-artifact-list,
 .gtm-proof-event-list,
 .gtm-proof-coverage {
@@ -4932,7 +4993,7 @@ button {
   gap: 7px;
 }
 
-.gtm-proof-worker-list > div {
+.gtm-proof-work-item-list > div {
   align-items: center;
   background: #f2f2ea;
   border-radius: 8px;
@@ -4942,19 +5003,19 @@ button {
   padding: 9px 10px;
 }
 
-.gtm-proof-worker-list i {
+.gtm-proof-work-item-list i {
   background: #a4a79d;
   border-radius: 50%;
   height: 7px;
   width: 7px;
 }
 
-.gtm-proof-worker-list i.status-completed { background: #55745a; }
-.gtm-proof-worker-list i.status-running { background: #d4a62f; }
-.gtm-proof-worker-list i.status-failed { background: #b95b44; }
-.gtm-proof-worker-list strong { font-size: 10px; }
-.gtm-proof-worker-list span { color: #75611f; font-size: 8px; font-weight: 800; text-transform: uppercase; }
-.gtm-proof-worker-list small { color: #77786f; font-size: 8px; grid-column: 2 / 4; }
+.gtm-proof-work-item-list i.status-completed { background: #55745a; }
+.gtm-proof-work-item-list i.status-running { background: #d4a62f; }
+.gtm-proof-work-item-list i.status-failed { background: #b95b44; }
+.gtm-proof-work-item-list strong { font-size: 10px; }
+.gtm-proof-work-item-list span { color: #75611f; font-size: 8px; font-weight: 800; text-transform: uppercase; }
+.gtm-proof-work-item-list small { color: #77786f; font-size: 8px; grid-column: 2 / 4; }
 
 .gtm-proof-artifact-list {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5242,6 +5303,8 @@ button {
   .gtm-proof-journey { grid-template-columns: 1fr; }
   .gtm-proof-gallery > header { align-items: flex-start; flex-direction: column; }
   .gtm-capability-boundary > div { grid-template-columns: 1fr; }
+  .gtm-plan-examples,
+  .gtm-skill-boundary-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 600px) {

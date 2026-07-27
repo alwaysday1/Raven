@@ -103,13 +103,13 @@ function activitySummary(item: GtmMissionActivity) {
     return `网页抓取成功：HTTP ${status}${length ? `，提取 ${length} 字符` : ""}`;
   }
   if (item.tool_name === "web_search" && item.status === "failed") {
-    return "搜索服务未配置；失败被保留在 Worker 轨迹中。";
+    return "搜索服务未配置；失败被保留在 Work Item 轨迹中。";
   }
   if (item.tool_name === "write_file" && item.status === "succeeded") {
     return `本地交付文件已写入${item.bytes_written ? `（${item.bytes_written} 字符）` : ""}。`;
   }
   if (item.tool_name === "write_file" && item.status === "failed") {
-    return "首次文件写入因参数校验失败，Worker 随后纠正并重试。";
+    return "首次文件写入因参数校验失败，Work Item 随后纠正并重试。";
   }
   return item.status === "succeeded" ? "工具执行成功，结果已保留。" : "工具执行失败，错误已保留。";
 }
@@ -205,14 +205,14 @@ export function GtmArchitectureMissionEvidence() {
     </section>;
   }
 
-  const completedWorkers = mission.work_items.filter((worker) => worker.status === "completed").length;
+  const completedItems = mission.work_items.filter((item) => item.status === "completed").length;
   const evaluation = mission.evaluations.at(-1);
   const evolution = mission.evolutions.at(-1);
   const campaignArtifact = mission.artifacts.find((artifact) => artifact.kind === "campaign_plan");
   const latestArtifact = mission.artifacts.at(-1);
   const sources = [...new Set(mission.artifacts.flatMap((artifact) => artifact.evidence).filter((item) => item.startsWith("http")))];
-  const models = [...new Set(mission.work_items.filter((worker) => worker.model !== "runtime-selected").map((worker) => worker.model))];
-  const providers = [...new Set(mission.work_items.filter((worker) => worker.provider !== "raven").map((worker) => worker.provider))];
+  const models = [...new Set(mission.work_items.filter((item) => item.model !== "runtime-selected").map((item) => item.model))];
+  const providers = [...new Set(mission.work_items.filter((item) => item.provider !== "raven").map((item) => item.provider))];
   const tokens = mission.usage.input_tokens + mission.usage.output_tokens;
   const failedEvents = mission.events.filter((event) => event.type === "mission.failed" || event.type === "work_item.failed");
   const resumedEvents = mission.events.filter((event) => event.type === "mission.resumed");
@@ -231,7 +231,6 @@ export function GtmArchitectureMissionEvidence() {
     ["B2B Outbound", artifactCovers(campaignArtifact, ["b2b", "outbound", "外联"])],
     ["SEO / GEO", artifactCovers(campaignArtifact, ["seo/geo", "seo", "geo"])],
     ["CRO", artifactCovers(campaignArtifact, ["cro", "conversion", "转化"])],
-    ["Launch Video", artifactCovers(campaignArtifact, ["launch video", "video", "视频", "分镜"])],
   ] as const;
 
   return <section className="gtm-real-mission" id="real-mission">
@@ -255,7 +254,7 @@ export function GtmArchitectureMissionEvidence() {
 
     <div className="gtm-real-mission-summary">
       <article><small>MISSION STATUS</small><strong>{missionStatus(mission.status)}</strong><span>{mission.id}</span></article>
-      <article><small>SPECIALISTS</small><strong>{completedWorkers} / {mission.work_items.length}</strong><span>角色隔离的 Task Capsule</span></article>
+      <article><small>PLAN NODES</small><strong>{completedItems} / {mission.work_items.length}</strong><span>Skill-backed Work Items</span></article>
       <article><small>ARTIFACTS</small><strong>{mission.artifacts.length}</strong><span>{sources.length} 条外部来源引用</span></article>
       <article><small>USAGE</small><strong>{formatNumber(tokens)}</strong><span>{formatCost(mission.usage.cost_usd)} 可追踪成本</span></article>
     </div>
@@ -268,14 +267,14 @@ export function GtmArchitectureMissionEvidence() {
         <footer><Route size={14} /> 来源：Mission 目标、约束与验收标准</footer>
       </article>
 
-      <article id="mission-workers">
-        <header><span>02</span><Bot size={18} /><b>异构 Worker 被派发</b><small>{providers.join(" · ") || "Raven Router"}</small></header>
-        <div className="gtm-proof-worker-list">
-          {mission.work_items.map((worker) => <div key={worker.id}>
-            <i className={`status-${worker.status}`} />
-            <strong>{worker.label}</strong>
-            <span>{worker.model_tier}</span>
-            <small>{worker.model} · {formatNumber(worker.usage.input_tokens + worker.usage.output_tokens)} tok</small>
+      <article id="mission-work-items">
+        <header><span>02</span><Bot size={18} /><b>Plan Node 编译为 Work Item</b><small>{providers.join(" · ") || "Raven Runtime"}</small></header>
+        <div className="gtm-proof-work-item-list">
+          {mission.work_items.map((item) => <div key={item.id}>
+            <i className={`status-${item.status}`} />
+            <strong>{item.label}</strong>
+            <span>{item.model_tier}</span>
+            <small>{item.skill_refs[0] ?? "等待 Skill 解析"} · {item.model} · {formatNumber(item.usage.input_tokens + item.usage.output_tokens)} tok</small>
           </div>)}
         </div>
         <footer><Gauge size={14} /> 模型：{models.join(" · ") || "等待运行时选择"}</footer>
@@ -305,7 +304,7 @@ export function GtmArchitectureMissionEvidence() {
             <small>{artifact.evidence.length} 条证据 · 点击阅读完整正文</small>
           </button>)}
         </div>
-        <footer><Database size={14} /> 最新成果：{latestArtifact?.title ?? "等待 Worker 交付"}</footer>
+        <footer><Database size={14} /> 最新成果：{latestArtifact?.title ?? "等待 Plan Node 交付"}</footer>
       </article>
 
       <article className={failedEvents.length ? "has-recovery" : ""} id="mission-recovery">
@@ -334,14 +333,14 @@ export function GtmArchitectureMissionEvidence() {
       </article>
 
       <article className={evaluation?.verdict === "pass" ? "passed" : "quality-held"} id="mission-evaluation">
-        <header><span>07</span><ShieldCheck size={18} /><b>独立评估决定是否进化</b><small>{evaluation?.evaluator ?? "等待 Evaluator"}</small></header>
+        <header><span>07</span><ShieldCheck size={18} /><b>独立 Judge 决定 Mission 结论</b><small>{evaluation?.evaluator ?? "等待 Judge"}</small></header>
         <div className="gtm-proof-evaluation">
           <div><small>VERDICT</small><strong>{evaluation?.verdict.toUpperCase() ?? "PENDING"}</strong></div>
           <div><small>SCORE</small><strong>{evaluation ? Math.round((evaluation.score_after ?? 0) * 100) : "--"}</strong></div>
-          <div><small>EVOLUTION</small><strong>{evolution ? evolution.status.toUpperCase() : "BLOCKED"}</strong></div>
+          <div><small>CANDIDATE</small><strong>{evolution ? evolution.status.toUpperCase() : "NONE"}</strong></div>
         </div>
         {evaluation?.findings.slice(0, 3).map((finding) => <p key={finding}><CheckCircle2 size={14} /> {finding}</p>)}
-        <footer><Sparkles size={14} /> {evolution ? `${evolution.from_version} → ${evolution.to_version} 仍需 Replay 与 Canary` : "评估未达 pass，因此没有错误生成能力候选"}</footer>
+        <footer><Sparkles size={14} /> {evolution ? `${evolution.from_version} → ${evolution.to_version} 只是候选，尚未自动升级 Skill` : "当前没有能力候选；Mission 结果不会直接改写 Skill"}</footer>
       </article>
     </div>
 
@@ -359,8 +358,8 @@ export function GtmArchitectureMissionEvidence() {
     <div className="gtm-capability-boundary">
       <header><strong>当前能力边界</strong><small>基于代码和本次真实 Mission，不用路线图冒充交付</small></header>
       <div>
-        <article className="verified"><CheckCircle2 size={16} /><span><b>已验证</b>Web 创建、OpenRouter Worker、Artifact、文件写入、失败恢复、独立评估</span></article>
-        <article><AlertTriangle size={16} /><span><b>尚未接入 Mission</b>定时自动运行、Channel 自动触发、通用审批收件箱</span></article>
+        <article className="verified"><CheckCircle2 size={16} /><span><b>已验证</b>Web 创建、动态 Mission Plan、运行时 Skill 解析、Artifact、失败恢复、独立 Judge</span></article>
+        <article><AlertTriangle size={16} /><span><b>Stage 1 边界</b>社区 Skill 安装、并行执行、预算硬门、暂停和通用审批尚未交付</span></article>
       </div>
     </div>
 
