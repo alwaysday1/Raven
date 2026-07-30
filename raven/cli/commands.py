@@ -97,6 +97,7 @@ from raven.cli import (
     doctor_commands,
     gateway_commands,
     onboard_commands,
+    acp_commands,
     plugin_commands,
     status_commands,
     tracing_commands,
@@ -104,6 +105,7 @@ from raven.cli import (
 )
 
 onboard_commands.register(app)
+acp_commands.register(app)
 gateway_commands.register(app)
 agent_commands.register(app)
 status_commands.register(app)
